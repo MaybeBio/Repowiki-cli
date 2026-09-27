@@ -15,7 +15,18 @@ One binary · one command surface · three wiki services: **DeepWiki** · **Goog
 [![Downloads](https://static.pepy.tech/badge/pyrepowiki-cli)](https://pepy.tech/project/pyrepowiki-cli)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/MaybeBio/Repowiki-cli/pulls)
 
-[English](README.md) · [中文](README.zh-CN.md) · [Install](#-install) · [Quick start](#-quick-start)
+
+<p>
+  Document HERE👉
+  <a href="README.md">English</a> |
+  <a href="README.zh-CN.md">中文</a> 
+</p>
+
+<p>
+    <a href="#-install">Install</a> |
+  <a href="#-quick-start">Quick start</a> 
+</p>
+
 
 <img src="docs/demo/header.gif" alt="A repowiki-cli session across all three services: DeepWiki structure, ask and a streaming REPL; CodeWiki structure and ask; Zread repository search, stat with a staleness check, and a streaming ask" width="880" />
 
