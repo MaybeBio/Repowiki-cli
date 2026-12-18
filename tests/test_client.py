@@ -52,7 +52,7 @@ async def test_ask_question_builds_arguments():
     client._call_tool = fake_call
     result = await client.ask_question("facebook/react", "What is Fiber?")
     assert result.body == "answer"
-    assert calls == [("ask_question", {"repoName": "facebook/react", "question": "What is Fiber?"})]
+    assert calls == [("ask_wiki_question", {"repoName": "facebook/react", "question": "What is Fiber?"})]
 
 
 @pytest.mark.asyncio

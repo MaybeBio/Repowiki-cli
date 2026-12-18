@@ -20,7 +20,7 @@ from repowiki.services.deepwiki.client import (
     ToolError,
 )
 from repowiki.shared.async_ import run_async
-from repowiki.services.deepwiki.codemap import codemap_to_mermaid
+from repowiki.services.deepwiki.codemap import codemap_to_mermaid, codemap_to_markdown
 from repowiki.services.deepwiki.devin import DevinClient
 from repowiki.shared.export import export_pages
 from repowiki.shared.github import format_stale
@@ -144,6 +144,7 @@ def _run_ask(
     context: str,
     generate_summary: bool,
     on_chunk=None,
+    on_reasoning=None,
     timeout: float | None = None,
 ) -> Answer:
     if use_devin:
@@ -162,6 +163,7 @@ def _run_ask(
                 generate_summary=generate_summary,
                 timeout=resolved_timeout,
                 on_chunk=on_chunk,
+                on_reasoning=on_reasoning,
             )
         )
     if (mock := _mock_text()) is not None:
@@ -174,8 +176,37 @@ def _stream_chunk(text: str) -> None:
     sys.stdout.flush()
 
 
-def _emit_streamed_answer(answer: Answer, show_sources: bool) -> None:
-    tail = format_answer_tail(answer, show_sources=show_sources)
+def _reasoning_streamers(show_reasoning: bool):
+    """Return ``(on_reasoning, on_chunk)`` callbacks for ``--stream``.
+
+    Without ``--show-reasoning`` only the answer streams (agentic reasoning is
+    dropped). With it, the reasoning streams first under a ``reasoning:`` label,
+    then the answer under an ``answer:`` label.
+    """
+    if not show_reasoning:
+        return None, _stream_chunk
+    state = {"reasoning": False, "answer": False}
+
+    def on_reasoning(text: str) -> None:
+        if not state["reasoning"]:
+            sys.stdout.write("\nreasoning:\n")
+            state["reasoning"] = True
+        sys.stdout.write(text)
+        sys.stdout.flush()
+
+    def on_chunk(text: str) -> None:
+        if not state["answer"]:
+            if state["reasoning"]:
+                sys.stdout.write("\n\nanswer:\n")
+            state["answer"] = True
+        sys.stdout.write(text)
+        sys.stdout.flush()
+
+    return on_reasoning, on_chunk
+
+
+def _emit_streamed_answer(answer: Answer, show_sources: bool, show_tools: bool = False) -> None:
+    tail = format_answer_tail(answer, show_sources=show_sources, show_tools=show_tools)
     if tail:
         typer.echo(f"\n\n{tail}")
     else:
@@ -188,10 +219,14 @@ def _answer_json_fields(answer: Answer) -> dict[str, object]:
     }
     if answer.summary:
         fields["summary"] = answer.summary
+    if answer.reasoning:
+        fields["reasoning"] = answer.reasoning
     if answer.references:
         fields["references"] = [asdict(r) for r in answer.references]
     if answer.sources:
         fields["sources"] = [asdict(s) for s in answer.sources]
+    if answer.tool_calls:
+        fields["tool_calls"] = [asdict(t) for t in answer.tool_calls]
     if answer.stats:
         fields["stats"] = answer.stats
     if answer.query_id:
@@ -206,13 +241,19 @@ def _emit_answer(
     rich: bool,
     json_mode: bool,
     show_sources: bool,
+    show_reasoning: bool = False,
+    show_tools: bool = False,
 ) -> None:
     if json_mode:
         fields = _answer_json_fields(answer)
         fields = {"question": question, **fields}
         typer.echo(format_json(repo, "ask", **fields))
         return
-    _emit(repo, "ask", format_answer(answer, show_sources=show_sources), rich, False)
+    rendered = format_answer(
+        answer, show_sources=show_sources, show_reasoning=show_reasoning,
+        show_tools=show_tools,
+    )
+    _emit(repo, "ask", rendered, rich, False)
 
 
 def _append_save(path: str | None, repo: str, question: str, answer: str) -> None:
@@ -311,6 +352,7 @@ async def _ask_reverse(
     generate_summary: bool,
     timeout: float,
     on_chunk=None,
+    on_reasoning=None,
 ) -> Answer:
     """Ask the reverse backend with jittered backoff retry.
 
@@ -340,6 +382,7 @@ async def _ask_reverse(
                 generate_summary=generate_summary,
                 timeout=timeout,
                 on_chunk=wrapped,
+                on_reasoning=on_reasoning,
             )
         except Exception as exc:
             if not _is_retryable(exc) or emitted:
@@ -489,6 +532,12 @@ def ask(
     stream: bool = typer.Option(
         False, "--stream", help="Stream answer chunks as they arrive (reverse backend)",
     ),
+    show_reasoning: bool = typer.Option(
+        False, "--show-reasoning", help="Show the agent's reasoning trace (deep mode)",
+    ),
+    show_tools: bool = typer.Option(
+        False, "--show-tools", help="Show the agent's tool-call trace (deep mode)",
+    ),
     timeout: Optional[float] = typer.Option(
         None, "--timeout", help="Answer timeout in seconds (reverse backend). "
         "Default: 120s, or 300s for --mode deep.",
@@ -503,8 +552,8 @@ def ask(
     if timeout is not None and timeout <= 0:
         _fail("--timeout must be a positive number of seconds.", "invalid_input", json)
     all_repos = [resolved] + [_resolve_repo(r, json) for r in (extra_repos or [])]
-    use_devin = bool(mode or query_id or sources or extra_repos
-                     or (context is not None) or no_summary or stream)
+    use_devin = bool(mode or query_id or sources or extra_repos or show_reasoning
+                     or show_tools or (context is not None) or no_summary or stream)
     generate_summary = not no_summary
     context_value = context or ""
     resolved_timeout = _answer_timeout(mode or "fast", timeout)
@@ -529,9 +578,10 @@ def ask(
         streamed = False
         try:
             if stream and not json:
+                on_reasoning, on_chunk = _reasoning_streamers(show_reasoning)
                 answer = _run_ask(all_repos, question, mode, effective_qid, use_devin,
-                                  context_value, generate_summary, on_chunk=_stream_chunk,
-                                  timeout=timeout)
+                                  context_value, generate_summary, on_chunk=on_chunk,
+                                  on_reasoning=on_reasoning, timeout=timeout)
                 streamed = True
             else:
                 with status("Thinking..."):
@@ -570,10 +620,17 @@ def ask(
                 fg=typer.colors.YELLOW,
                 err=True,
             )
+        # Render a codemap as readable prose unless the caller asked for raw
+        # JSON or a Mermaid diagram.
+        if mode == "codemap" and not json and not streamed:
+            rendered_cm = codemap_to_markdown(answer.body)
+            if rendered_cm is not None:
+                answer.body = rendered_cm
         if streamed:
-            _emit_streamed_answer(answer, sources)
+            _emit_streamed_answer(answer, sources, show_tools)
         else:
-            _emit_answer(resolved, question, answer, rich, json, sources)
+            _emit_answer(resolved, question, answer, rich, json, sources,
+                         show_reasoning, show_tools)
         _append_save(save_path, resolved, question, answer.body)
         return
 
@@ -674,6 +731,12 @@ def get(
     mermaid: bool = typer.Option(
         False, "--mermaid", help="Output a Mermaid diagram (codemap queries only)",
     ),
+    show_reasoning: bool = typer.Option(
+        False, "--show-reasoning", help="Show the agent's reasoning trace (deep mode)",
+    ),
+    show_tools: bool = typer.Option(
+        False, "--show-tools", help="Show the agent's tool-call trace (deep mode)",
+    ),
 ) -> None:
     """Retrieve the result of a previous query by id."""
     client = DevinClient()
@@ -701,7 +764,9 @@ def get(
     if json:
         typer.echo(format_command_json("get", **_answer_json_fields(answer)))
         return
-    rendered = format_answer(answer, show_sources=sources)
+    rendered = format_answer(
+        answer, show_sources=sources, show_reasoning=show_reasoning, show_tools=show_tools
+    )
     if rich:
         render_markdown(rendered)
     else:

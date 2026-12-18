@@ -1,6 +1,6 @@
 import json
 
-from repowiki.services.deepwiki.codemap import codemap_to_mermaid
+from repowiki.services.deepwiki.codemap import codemap_to_markdown, codemap_to_mermaid
 
 
 def _codemap(traces):
@@ -80,3 +80,32 @@ def test_codemap_escapes_quote_and_shortens_path():
     out = codemap_to_mermaid(text)
     assert "#quot;" in out
     assert "deep.py:7" in out
+
+
+def test_codemap_to_markdown_renders_guides_and_diagrams():
+    trace = {
+        "id": "1",
+        "title": "Anatomy of a Fiber",
+        "description": "What a Fiber is",
+        "locations": [],
+        "traceGuide": "## Motivation\n\nA Fiber is work on a component.",
+        "traceTextDiagram": "Fiber <-- ReactFiber.js:1",
+    }
+    text = json.dumps({
+        "title": "What is Fiber?",
+        "description": "Maps the Fiber architecture",
+        "metadata": {"totalGenerationDurationMs": 51945.7},
+        "workspaceInfo": {},
+        "traces": [trace],
+    })
+    out = codemap_to_markdown(text)
+    assert "# What is Fiber?" in out
+    assert "Maps the Fiber architecture" in out
+    assert "_generated in 51.9s_" in out
+    assert "## 1. Anatomy of a Fiber" in out
+    assert "A Fiber is work on a component." in out
+    assert "```text\nFiber <-- ReactFiber.js:1\n```" in out
+
+
+def test_codemap_to_markdown_none_for_prose():
+    assert codemap_to_markdown("just prose") is None

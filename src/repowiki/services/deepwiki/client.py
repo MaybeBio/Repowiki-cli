@@ -159,6 +159,6 @@ class DeepWikiClient:
 
     async def ask_question(self, repo_name: str, question: str) -> Answer:
         text = await self._call_tool(
-            "ask_question", {"repoName": repo_name, "question": question}
+            "ask_wiki_question", {"repoName": repo_name, "question": question}
         )
         return Answer(body=text)

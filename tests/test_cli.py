@@ -307,7 +307,7 @@ def test_ask_mode_routes_to_devin(monkeypatch):
     captured = {}
 
     class FakeDevin:
-        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, timeout=120.0):
+        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, on_reasoning=None, timeout=120.0):
             captured.update(repo=repos[0], question=question, mode=mode, query_id=query_id)
             return Answer(body="devin answer", query_id="q1")
 
@@ -322,7 +322,7 @@ def test_ask_repo_flag_routes_to_devin_and_multi_repo(monkeypatch):
     captured = {}
 
     class FakeDevin:
-        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, timeout=120.0):
+        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, on_reasoning=None, timeout=120.0):
             captured["repos"] = repos
             return Answer(body="multi answer", query_id="q1")
 
@@ -340,7 +340,7 @@ def test_ask_context_and_no_summary_route_to_devin(monkeypatch):
     captured = {}
 
     class FakeDevin:
-        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, timeout=120.0):
+        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, on_reasoning=None, timeout=120.0):
             captured.update(context=context, generate_summary=generate_summary)
             return Answer(body="ok")
 
@@ -354,7 +354,7 @@ def test_ask_context_alone_routes_to_devin(monkeypatch):
     captured = {}
 
     class FakeDevin:
-        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, timeout=120.0):
+        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, on_reasoning=None, timeout=120.0):
             captured.update(context=context, generate_summary=generate_summary)
             return Answer(body="devin answer")
 
@@ -369,7 +369,7 @@ def test_ask_no_summary_alone_routes_to_devin(monkeypatch):
     captured = {}
 
     class FakeDevin:
-        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, timeout=120.0):
+        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, on_reasoning=None, timeout=120.0):
             captured.update(context=context, generate_summary=generate_summary)
             return Answer(body="devin answer")
 
@@ -389,7 +389,7 @@ def test_ask_no_flags_still_mcp(monkeypatch):
 
 def test_ask_devin_json(monkeypatch):
     class FakeDevin:
-        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, timeout=120.0):
+        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, on_reasoning=None, timeout=120.0):
             return Answer(
                 body="devin answer",
                 summary="sum",
@@ -416,7 +416,7 @@ def test_ask_devin_unindexed_exit_2(monkeypatch):
     from repowiki.services.deepwiki.client import ToolError
 
     class FailingDevin:
-        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, timeout=120.0):
+        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, on_reasoning=None, timeout=120.0):
             raise ToolError("Devin API returned HTTP 400: Repos not found")
 
     monkeypatch.setattr("repowiki.services.deepwiki.cli.DevinClient", FailingDevin)
@@ -427,7 +427,7 @@ def test_ask_devin_unindexed_exit_2(monkeypatch):
 
 def test_ask_sources_renders_slices(monkeypatch):
     class FakeDevin:
-        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, timeout=120.0):
+        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, on_reasoning=None, timeout=120.0):
             return Answer(
                 body="body .",
                 references=[Reference("f.py", 1, 2)],
@@ -444,7 +444,7 @@ def test_ask_sources_renders_slices(monkeypatch):
 
 def test_ask_mermaid_outputs_mermaid(monkeypatch):
     class FakeDevin:
-        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, timeout=120.0):
+        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, on_reasoning=None, timeout=120.0):
             return Answer(body=CODEMAP, query_id="q1")
 
     monkeypatch.setattr("repowiki.services.deepwiki.cli.DevinClient", FakeDevin)
@@ -456,7 +456,7 @@ def test_ask_mermaid_outputs_mermaid(monkeypatch):
 
 def test_ask_mermaid_falls_back_when_not_codemap(monkeypatch):
     class FakeDevin:
-        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, timeout=120.0):
+        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, on_reasoning=None, timeout=120.0):
             return Answer(body="plain prose")
 
     monkeypatch.setattr("repowiki.services.deepwiki.cli.DevinClient", FakeDevin)
@@ -468,7 +468,7 @@ def test_ask_mermaid_falls_back_when_not_codemap(monkeypatch):
 
 def test_ask_mermaid_json(monkeypatch):
     class FakeDevin:
-        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, timeout=120.0):
+        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, on_reasoning=None, timeout=120.0):
             return Answer(body=CODEMAP, query_id="q1")
 
     monkeypatch.setattr("repowiki.services.deepwiki.cli.DevinClient", FakeDevin)
@@ -481,7 +481,7 @@ def test_ask_mermaid_json(monkeypatch):
 
 def test_ask_stream_routes_to_devin_and_streams(monkeypatch):
     class FakeDevin:
-        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, timeout=120.0):
+        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, on_reasoning=None, timeout=120.0):
             if on_chunk:
                 on_chunk("streamed ")
                 on_chunk("answer")
@@ -496,7 +496,7 @@ def test_ask_stream_routes_to_devin_and_streams(monkeypatch):
 
 def test_ask_stream_with_json_ignores_stream(monkeypatch):
     class FakeDevin:
-        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, timeout=120.0):
+        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, on_reasoning=None, timeout=120.0):
             return Answer(body="plain")
 
     monkeypatch.setattr("repowiki.services.deepwiki.cli.DevinClient", FakeDevin)
@@ -510,7 +510,7 @@ def test_ask_stream_falls_back_to_polling_on_drop(monkeypatch):
     calls = []
 
     class FakeDevin:
-        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, timeout=120.0):
+        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, on_reasoning=None, timeout=120.0):
             calls.append((on_chunk, query_id))
             if on_chunk is not None:
                 on_chunk("partial ")
@@ -536,7 +536,7 @@ def test_ask_repl_devin_auto_threads(monkeypatch):
     seen_qids = []
 
     class FakeDevin:
-        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, timeout=120.0):
+        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, on_reasoning=None, timeout=120.0):
             seen_qids.append(query_id)
             if on_chunk:
                 on_chunk(f"answer to {question}")
@@ -557,7 +557,7 @@ def test_ask_repl_devin_new_resets_thread(monkeypatch):
     seen_qids = []
 
     class FakeDevin:
-        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, timeout=120.0):
+        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, on_reasoning=None, timeout=120.0):
             seen_qids.append(query_id)
             return Answer(body=f"answer to {question}", query_id=f"qid-{question}")
 
@@ -573,7 +573,7 @@ def test_ask_repl_devin_renders_full_answer_with_citations(monkeypatch):
     monkeypatch.setattr("builtins.input", lambda prompt="": next(inputs))
 
     class FakeDevin:
-        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, timeout=120.0):
+        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, on_reasoning=None, timeout=120.0):
             assert on_chunk is None
             return Answer(
                 body="Fiber tracks effects [1].",
@@ -616,7 +616,7 @@ def test_ask_timeout_passed_to_devin(monkeypatch):
     captured = {}
 
     class FakeDevin:
-        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, timeout=120.0):
+        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, on_reasoning=None, timeout=120.0):
             captured["timeout"] = timeout
             return Answer(body="ok")
 
@@ -630,7 +630,7 @@ def test_ask_timeout_explicit_passed(monkeypatch):
     captured = {}
 
     class FakeDevin:
-        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, timeout=120.0):
+        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, on_reasoning=None, timeout=120.0):
             captured["timeout"] = timeout
             return Answer(body="ok")
 
@@ -654,7 +654,7 @@ def test_ask_single_shot_retries_connection_error(monkeypatch):
     calls = []
 
     class FakeDevin:
-        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, timeout=120.0):
+        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, on_reasoning=None, timeout=120.0):
             calls.append(question)
             if len(calls) == 1:
                 raise ConnectionError("refused")
@@ -672,7 +672,7 @@ def test_ask_single_shot_retries_http_500(monkeypatch):
     calls = []
 
     class FakeDevin:
-        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, timeout=120.0):
+        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, on_reasoning=None, timeout=120.0):
             calls.append(question)
             if len(calls) == 1:
                 raise ToolError("Devin API returned HTTP 500")
@@ -690,7 +690,7 @@ def test_ask_single_shot_no_retry_non_transient(monkeypatch):
     calls = []
 
     class FakeDevin:
-        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, timeout=120.0):
+        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, on_reasoning=None, timeout=120.0):
             calls.append(question)
             raise ToolError("Devin API returned HTTP 400: Repos not found")
 
@@ -707,7 +707,7 @@ def test_ask_repl_retries_connection_error(monkeypatch):
     calls = []
 
     class FakeDevin:
-        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, timeout=120.0):
+        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, on_reasoning=None, timeout=120.0):
             calls.append(question)
             if len(calls) == 1:
                 raise ConnectionError("refused")
@@ -729,7 +729,7 @@ def test_ask_repl_retries_http_500(monkeypatch):
     calls = []
 
     class FakeDevin:
-        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, timeout=120.0):
+        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, on_reasoning=None, timeout=120.0):
             calls.append(question)
             if len(calls) == 1:
                 raise ToolError("Devin API returned HTTP 500")
@@ -751,7 +751,7 @@ def test_ask_repl_no_retry_on_non_transient(monkeypatch):
     calls = []
 
     class FakeDevin:
-        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, timeout=120.0):
+        async def ask(self, repos, question, *, mode="fast", query_id=None, context="", generate_summary=True, on_chunk=None, on_reasoning=None, timeout=120.0):
             calls.append(question)
             raise ToolError("unknown mode 'bogus'")
 

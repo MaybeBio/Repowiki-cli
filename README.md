@@ -238,7 +238,7 @@ fields only. Errors go to stderr as `{"error": ..., "kind": ...}`.
 | `CODEWIKI_CACHE_DIR` | CodeWiki bootstrap cache directory | `$XDG_CACHE_HOME` or `~/.cache` |
 | `ZREAD_TOKEN` | Zread auth token for `ask` / `submit` | — |
 | `ZREAD_LANG` | Zread default language | `en` |
-| `ZREAD_MODEL` | Zread `ask` model | `glm-5.1` |
+| `ZREAD_MODEL` | Zread `ask` model (overrides auto-detect) | auto-detected (fallback `glm-5.3-flash`) |
 | `REPOWIKI_MOCK_TEXT` | mock MCP result (tests) | — |
 | `REPOWIKI_DEVIN_MOCK` | mock reverse answer (tests) | — |
 | `REPOWIKI_CODEWIKI_MOCK` | mock CodeWiki result (tests) | — |
@@ -281,7 +281,7 @@ repowiki-cli deepwiki ask REPO [QUESTION] \
   [--rich] [--json] [--save [PATH]] \
   [--mode fast|deep|codemap] [--id QUERY_ID] \
   [--sources] [--no-summary] [--context TEXT] [--repo REPO]... \
-  [--mermaid] [--stream] [--timeout SECONDS]
+  [--mermaid] [--stream] [--show-reasoning] [--show-tools] [--timeout SECONDS]
 ```
 
 With a `QUESTION`, it answers once and exits. Without one, it enters an
@@ -289,11 +289,12 @@ interactive REPL (type `/exit` to quit).
 
 **Backend routing.** `ask` uses the MCP backend unless at least one reverse flag
 is present. Any of `--mode`, `--id`, `--sources`, `--repo`, `--context`,
-`--no-summary`, or `--stream` switches it to the reverse backend. `--mermaid`
-alone does **not** switch backends — pair it with `--mode codemap`.
+`--no-summary`, `--stream`, `--show-reasoning`, or `--show-tools` switches it to
+the reverse backend. `--mermaid` alone does **not** switch backends — pair it
+with `--mode codemap`.
 
 - `--mode fast|deep|codemap` — engine selection. Mapping to the underlying
-  engine id: `fast` → `multihop_faster`, `deep` → `agent`, `codemap` → `codemap`.
+  engine id: `fast` → `multihop_mcp`, `deep` → `omni`, `codemap` → `codemap`.
 - `--id QUERY_ID` — reuse a previous query id to continue the same conversation
   thread.
 - `--sources` — append line-numbered source-code slices for each citation.
@@ -304,16 +305,22 @@ alone does **not** switch backends — pair it with `--mode codemap`.
 - `--mermaid` — render a `codemap` answer as a Mermaid `flowchart TB`. If the
   answer is not a codemap, it warns and falls back to plain text. Paste the
   output into mermaid.live, GitHub, or VS Code to view it.
+- `--show-reasoning` — show the `deep` engine's agentic reasoning (the `omni`
+  monologue emitted between its `thoughts_start`/`thoughts_end` events).
+- `--show-tools` — show the `deep` engine's tool-call trace (which files it
+  searched, with a scanned-file count).
 - `--stream` — stream answer text chunk-by-chunk over a WebSocket instead of
   waiting for the full answer, then append the summary and sources. Output is
   plain text, so `--rich` has no effect. A mid-answer drop falls back to
-  polling. No effect with `--json`.
+  polling. No effect with `--json`. With `--show-reasoning`, the reasoning
+  streams first under a `reasoning:` label.
 - `--timeout SECONDS` — answer timeout for the reverse backend. Defaults to
   `120`, or `300` for `--mode deep`. Overrides `DEEPWIKI_TIMEOUT`.
 - `--save [PATH]` — save each answer to a Markdown file (see *Saving*).
 - `--rich` — render the answer's Markdown with `rich`. No effect with
   `--stream`.
-- `--json` — emit a JSON envelope. Ignored in interactive mode.
+- `--json` — emit a JSON envelope. Ignored in interactive mode. `deep` mode
+  adds `reasoning` and `tool_calls` fields.
 
 ### 📇 `deepwiki list`
 
@@ -429,7 +436,7 @@ Request payload (`POST /ada/query`):
 
 ```json
 {
-  "engine_id": "agent",
+  "engine_id": "omni",
   "user_query": "...",
   "keywords": [],
   "repo_names": ["owner/repo"],
@@ -441,7 +448,9 @@ Request payload (`POST /ada/query`):
 }
 ```
 
-Engine mapping: `fast` → `multihop_faster`, `deep` → `agent`, `codemap` → `codemap`.
+Engine mapping: `fast` → `multihop_mcp`, `deep` → `omni`, `codemap` → `codemap`.
+(The old `multihop_faster` / `agent` ids are retired; the `multihop` enum value
+is still accepted by Pydantic but returns `400 Invalid engine_id`.)
 
 WebSocket event types observed on the stream: `snapshot`, `file_contents`,
 `stats`, `chunk`, `reference`, `summary_chunk`, `summary_done`, `done`. The
@@ -823,9 +832,12 @@ zread.ai, open the browser DevTools console, and run
 `JSON.parse(localStorage.getItem("CGX_AUTH_STORAGE")).state.token` — this returns
 the token. Set it as the `ZREAD_TOKEN` environment variable.
 
-- `--model MODEL` — model (default `glm-5.1`, or the `ZREAD_MODEL` environment
-  variable). This maps to the web UI's `CGX_CHAT_MODEL` (e.g. `glm-5.1`,
-  `claude-sonnet-4.6`).
+- `--model MODEL` — model. By default it is auto-detected from
+  `GET /api/v1/chat/model` (falling back to `glm-5.3-flash` when that fails);
+  `--model` or the `ZREAD_MODEL` environment variable overrides it. This maps to
+  the web UI's `CGX_CHAT_MODEL`. Sending a retired model (e.g. the old
+  `glm-5.1`) raises `Zread API error (code 1004): no permission` instead of
+  silently returning an empty answer.
 - `--lang zh|en` — language.
 - `--rich` — render the answer's Markdown with `rich`. Has no effect with
   `--stream` (the answer streams as plain text).

@@ -23,6 +23,8 @@ USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
+# Fallback used when no model is configured and /chat/model is unreachable.
+DEFAULT_MODEL = "glm-5.3-flash"
 class ZreadError(Exception):
     """Base error for Zread."""
 
@@ -65,6 +67,28 @@ def _error_detail(resp: httpx.Response) -> str:
             if isinstance(value, str) and value.strip():
                 return value.strip()
     return resp.text.strip()[:500]
+
+
+def _json_body_error(resp: httpx.Response, url: str) -> ZreadError:
+    """Turn a non-SSE JSON body into a descriptive ZreadError.
+
+    zread.ai reports talk errors (e.g. an invalid model) as a plain JSON body
+    ``{"code": 1004, "msg": "no permission"}`` with ``content-type:
+    application/json``. Surface the ``code``/``msg`` rather than swallowing it
+    as an empty answer.
+    """
+    try:
+        data = resp.json()
+    except json.JSONDecodeError:
+        data = None
+    if isinstance(data, dict):
+        code = data.get("code")
+        msg = data.get("msg")
+        if code not in (None, 0):
+            return ZreadError(f"Zread API error (code {code}): {msg or 'unknown'}")
+        if isinstance(msg, str) and msg.strip():
+            return ZreadError(f"Zread API error: {msg.strip()}")
+    return ZreadError(f"Zread returned a non-SSE response for {url}: {resp.text.strip()[:200]}")
 
 
 def _unwrap(resp: httpx.Response) -> object:
@@ -157,15 +181,16 @@ class ZreadClient:
         self,
         transport: httpx.AsyncBaseTransport | None = None,
         lang: str = "en",
-        model: str = "glm-5.1",
+        model: str | None = None,
         token: str | None = None,
         retries: int = 5,
     ) -> None:
         self._transport = transport
         self._lang = lang
-        self._model = model
+        self._model = model  # None → auto-detect from /chat/model
         self._token = token
         self._retries = retries
+        self._resolved_model: str | None = None
 
     def _http(self, timeout: float) -> httpx.AsyncClient:
         return httpx.AsyncClient(
@@ -244,6 +269,38 @@ class ZreadClient:
             timeout=30.0, headers=self._headers(),
         )
         return _unwrap(resp) or {}
+
+    async def list_models(self) -> list[str]:
+        """Return the model ids advertised by zread.ai's /chat/model endpoint."""
+        headers = self._headers()
+        if self._token:
+            headers["Authorization"] = f"Bearer {self._token}"
+        resp = await self._request(
+            "GET", f"{BASE}/api/v1/chat/model", timeout=30.0, headers=headers,
+        )
+        data = _unwrap(resp) or []
+        if not isinstance(data, list):
+            return []
+        return [str(m["id"]) for m in data if isinstance(m, dict) and m.get("id")]
+
+    async def _resolve_model(self) -> str:
+        """Resolve the chat model, auto-detecting from the server when unset.
+
+        The configured model (or ``ZREAD_MODEL``) wins; otherwise query
+        ``/chat/model`` once and cache the first advertised model. If the
+        lookup fails, fall back to ``DEFAULT_MODEL`` so ``ask`` never silently
+        sends a model the server no longer serves.
+        """
+        if self._model:
+            return self._model
+        if self._resolved_model is not None:
+            return self._resolved_model
+        try:
+            models = await self.list_models()
+        except ZreadError:
+            models = []
+        self._resolved_model = models[0] if models else DEFAULT_MODEL
+        return self._resolved_model
 
     async def search_repos(self, query: str) -> list:
         resp = await self._request(
@@ -448,7 +505,7 @@ class ZreadClient:
             "parent_message_id": parent_message_id,
             "query": question,
             "context": context,
-            "model": self._model,
+            "model": await self._resolve_model(),
         }
         for attempt in range(1, self._retries + 1):
             # Once chunks have reached the caller, a retry would replay them, so
@@ -497,6 +554,12 @@ class ZreadClient:
                                 + (f": {detail}" if detail else "")
                             )
                         else:
+                            content_type = resp.headers.get("content-type", "")
+                            if "text/event-stream" not in content_type:
+                                # A JSON body (e.g. {"code":1004,"msg":"no permission"})
+                                # is an error, not an empty answer. Surface it.
+                                await resp.aread()
+                                raise _json_body_error(resp, url)
                             async for line in resp.aiter_lines():
                                 if parser.feed(line):
                                     break

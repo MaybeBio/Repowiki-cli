@@ -32,7 +32,7 @@ def test_parse_response_assembles_answer():
     assert a.summary == "A summary"
     assert a.query_id == "qid-1"
     assert len(a.references) == 1
-    assert a.references[0].file_path == "Repo a/b: f.py"
+    assert a.references[0].file_path == "f.py"
     assert a.references[0].range_start == 1 and a.references[0].range_end == 5
     assert a.sources == [SourceFile("a/b", "f.py", "line1\nline2\nline3")]
     assert a.stats == {"load": 0.5}
@@ -62,7 +62,7 @@ def test_parse_response_inserts_citation_marker_at_reference_position():
     ]}
     a = parse_response(query, None)
     assert a.body == "see [1] for details, and [2] for more."
-    assert [r.file_path for r in a.references] == ["Repo a/b: f.py", "Repo a/b: g.py"]
+    assert [r.file_path for r in a.references] == ["f.py", "g.py"]
 
 
 def test_parse_response_parses_inline_cite_tags():
@@ -85,6 +85,52 @@ def test_parse_response_cite_single_line_and_ordering():
     assert a.body == "A [1] and B [2]"
     assert [r.file_path for r in a.references] == ["a.js", "b.js"]
     assert a.references[1].range_start == 3 and a.references[1].range_end == 3
+
+
+def test_parse_response_separates_reasoning_and_tool_calls():
+    query = {"response": [
+        {"type": "thoughts_start"},
+        {"type": "chunk", "data": "Search the codebase."},
+        {"type": "thoughts_end"},
+        {"type": "tool_call_start", "tool_call_id": "c1", "tool_name": "codebase_search", "tool_input": {"query": "fiber"}},
+        {"type": "tool_call_scanned_file", "tool_call_id": "c1", "data": {"file_path": "pkg/f.js", "repo_name": "a/b"}},
+        {"type": "tool_call_complete", "tool_call_id": "c1"},
+        {"type": "chunk", "data": "Fiber is "},
+        {"type": "reference", "data": {"file_path": "Repo a/b: pkg/f.js", "range_start": 1, "range_end": 2}},
+        {"type": "done"},
+    ]}
+    a = parse_response(query, "q")
+    assert a.body == "Fiber is [1]"
+    assert a.reasoning == "Search the codebase."
+    assert len(a.tool_calls) == 1
+    assert a.tool_calls[0].tool_name == "codebase_search"
+    assert a.tool_calls[0].tool_input == {"query": "fiber"}
+    assert a.tool_calls[0].scanned_files == ["a/b:pkg/f.js"]
+    assert a.references[0].file_path == "pkg/f.js"
+
+
+def test_parse_response_routes_scanned_files_by_tool_id():
+    # scanned_file events can arrive after another tool's complete event.
+    query = {"response": [
+        {"type": "tool_call_start", "tool_call_id": "a", "tool_name": "codebase_search"},
+        {"type": "tool_call_start", "tool_call_id": "b", "tool_name": "glob_search"},
+        {"type": "tool_call_complete", "tool_call_id": "b"},
+        {"type": "tool_call_scanned_file", "tool_call_id": "a", "data": {"file_path": "pkg/f.js", "repo_name": "a/b"}},
+        {"type": "tool_call_complete", "tool_call_id": "a"},
+        {"type": "done"},
+    ]}
+    a = parse_response(query, None)
+    assert [t.tool_name for t in a.tool_calls] == ["codebase_search", "glob_search"]
+    assert a.tool_calls[0].scanned_files == ["a/b:pkg/f.js"]
+    assert a.tool_calls[1].scanned_files == []
+
+
+def test_parse_response_strips_reference_prefix_only_when_present():
+    query = {"response": [
+        {"type": "reference", "data": {"file_path": "plain/path.js", "range_start": 1, "range_end": 2}},
+    ]}
+    a = parse_response(query, None)
+    assert a.references[0].file_path == "plain/path.js"
 
 
 class _Resp:
@@ -152,7 +198,7 @@ async def test_devin_ask_builds_payload_and_parses(monkeypatch):
     assert answer.body == "hi"
     url, payload = fake.post_calls[0]
     assert url == "/ada/query"
-    assert payload["engine_id"] == "agent"
+    assert payload["engine_id"] == "omni"
     assert payload["repo_names"] == ["a/b", "c/d"]
     assert payload["user_query"] == "q?"
     assert payload["additional_context"] == "ctx"
@@ -463,7 +509,7 @@ async def test_devin_ask_streams_chunks_over_websocket(monkeypatch):
     assert chunks == ["Hello ", "world", "!", "[1]"]
     assert answer.body == "Hello world![1]"
     assert answer.summary == "A summary"
-    assert [r.file_path for r in answer.references] == ["Repo a/b: f.py"]
+    assert [r.file_path for r in answer.references] == ["f.py"]
     assert answer.sources == [SourceFile("a/b", "f.py", "line1\nline2\nline3")]
     assert answer.stats == {"load": 0.5}
     assert fake.get_calls == []  # no follow-up GET; the WS delivers the full answer
@@ -487,7 +533,31 @@ async def test_devin_ask_stream_emits_citation_markers(monkeypatch):
     answer = await devin_mod.DevinClient().ask(["a/b"], "q?", poll_interval=0, on_chunk=chunks.append)
     assert chunks == ["see ", "[1]", " and ", "[2]", " more."]
     assert answer.body == "see [1] and [2] more."
-    assert [r.file_path for r in answer.references] == ["Repo a/b: f.py", "Repo a/b: g.py"]
+    assert [r.file_path for r in answer.references] == ["f.py", "g.py"]
+
+
+@pytest.mark.asyncio
+async def test_devin_ask_stream_routes_reasoning_separately(monkeypatch):
+    messages = [
+        _ws_event("thoughts_start"),
+        _ws_event("chunk", "think"),
+        _ws_event("thoughts_end"),
+        _ws_event("chunk", "answer"),
+        _ws_event("done"),
+    ]
+    fake = _FakeAsyncClient(gets=[])
+    monkeypatch.setattr(devin_mod.httpx, "AsyncClient", lambda **kw: fake)
+    monkeypatch.setattr(devin_mod.websockets, "connect", lambda url: _FakeWS(messages))
+
+    chunks = []
+    reasoning = []
+    answer = await devin_mod.DevinClient().ask(
+        ["a/b"], "q?", poll_interval=0, on_chunk=chunks.append, on_reasoning=reasoning.append
+    )
+    assert chunks == ["answer"]
+    assert reasoning == ["think"]
+    assert answer.body == "answer"
+    assert answer.reasoning == "think"
 
 
 @pytest.mark.asyncio

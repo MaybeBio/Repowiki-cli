@@ -337,6 +337,37 @@ def test_ask_requires_token():
         run_async(client.ask("o/r", "q?"))
 
 
+def test_list_models_parses_ids():
+    def handler(request):
+        return httpx.Response(200, json={"code": 0, "data": [{"id": "glm-5.3-flash"}, {"id": "x"}]})
+
+    client = ZreadClient(transport=httpx.MockTransport(handler))
+    assert run_async(client.list_models()) == ["glm-5.3-flash", "x"]
+
+
+def test_resolve_model_prefers_explicit():
+    client = ZreadClient(transport=httpx.MockTransport(lambda r: httpx.Response(500)), model="my-model")
+    assert run_async(client._resolve_model()) == "my-model"
+
+
+def test_resolve_model_fetches_and_caches():
+    calls = {"n": 0}
+
+    def handler(request):
+        calls["n"] += 1
+        return httpx.Response(200, json={"code": 0, "data": [{"id": "glm-5.3-flash"}]})
+
+    client = ZreadClient(transport=httpx.MockTransport(handler))
+    assert run_async(client._resolve_model()) == "glm-5.3-flash"
+    assert run_async(client._resolve_model()) == "glm-5.3-flash"
+    assert calls["n"] == 1  # cached after the first lookup
+
+
+def test_resolve_model_falls_back_when_fetch_fails():
+    client = ZreadClient(transport=httpx.MockTransport(lambda r: httpx.Response(404)), retries=1)
+    assert run_async(client._resolve_model()) == "glm-5.3-flash"
+
+
 def test_ask_flow(monkeypatch):
     import repowiki.services.zread.client as mod
 
@@ -486,7 +517,7 @@ def test_send_message_retries_transport_error_before_output(monkeypatch):
         return httpx.Response(200, content=body,
                               headers={"content-type": "text/event-stream"})
 
-    client = ZreadClient(transport=httpx.MockTransport(handler), token="tok", retries=5)
+    client = ZreadClient(transport=httpx.MockTransport(handler), token="tok", model="glm-5.3-flash", retries=5)
     text, _ = _send(client)
     assert text == "hello"
     assert calls["n"] == 2
@@ -506,7 +537,7 @@ def test_send_message_retries_transient_status(monkeypatch):
         return httpx.Response(200, content=body,
                               headers={"content-type": "text/event-stream"})
 
-    client = ZreadClient(transport=httpx.MockTransport(handler), token="tok", retries=5)
+    client = ZreadClient(transport=httpx.MockTransport(handler), token="tok", model="glm-5.3-flash", retries=5)
     text, _ = _send(client)
     assert text == "hello"
     assert calls["n"] == 3
@@ -531,7 +562,7 @@ def test_send_message_honours_retry_after(monkeypatch):
         return httpx.Response(200, content=body,
                               headers={"content-type": "text/event-stream"})
 
-    client = ZreadClient(transport=httpx.MockTransport(handler), token="tok", retries=5)
+    client = ZreadClient(transport=httpx.MockTransport(handler), token="tok", model="glm-5.3-flash", retries=5)
     text, _ = _send(client)
     assert text == "ok"
     assert calls["n"] == 2
@@ -554,7 +585,7 @@ def test_send_message_does_not_retry_after_partial_output(monkeypatch):
             headers={"content-type": "text/event-stream"},
         )
 
-    client = ZreadClient(transport=httpx.MockTransport(handler), token="tok", retries=5)
+    client = ZreadClient(transport=httpx.MockTransport(handler), token="tok", model="glm-5.3-flash", retries=5)
     with pytest.raises(ZreadConnectionError):
         _send(client, on_chunk=chunks.append)
     assert calls["n"] == 1
@@ -569,7 +600,7 @@ def test_send_message_exhausted_transient_status_raises(monkeypatch):
     def handler(request):
         return httpx.Response(504)
 
-    client = ZreadClient(transport=httpx.MockTransport(handler), token="tok", retries=2)
+    client = ZreadClient(transport=httpx.MockTransport(handler), token="tok", model="glm-5.3-flash", retries=2)
     with pytest.raises(ZreadConnectionError):
         _send(client)
 
@@ -583,7 +614,7 @@ def test_send_message_exhausted_503_raises_challenge(monkeypatch):
     def handler(request):
         return httpx.Response(503)
 
-    client = ZreadClient(transport=httpx.MockTransport(handler), token="tok", retries=2)
+    client = ZreadClient(transport=httpx.MockTransport(handler), token="tok", model="glm-5.3-flash", retries=2)
     with pytest.raises(ZreadChallengeError):
         _send(client)
 
@@ -598,7 +629,7 @@ def test_send_message_exhausted_transport_error_raises(monkeypatch):
         calls["n"] += 1
         raise httpx.ConnectError("connection refused")
 
-    client = ZreadClient(transport=httpx.MockTransport(handler), token="tok", retries=3)
+    client = ZreadClient(transport=httpx.MockTransport(handler), token="tok", model="glm-5.3-flash", retries=3)
     with pytest.raises(ZreadConnectionError):
         _send(client)
     assert calls["n"] == 3
@@ -611,7 +642,7 @@ def test_send_message_does_not_retry_403():
         calls["n"] += 1
         return httpx.Response(403)
 
-    client = ZreadClient(transport=httpx.MockTransport(handler), token="tok", retries=5)
+    client = ZreadClient(transport=httpx.MockTransport(handler), token="tok", model="glm-5.3-flash", retries=5)
     with pytest.raises(ZreadChallengeError):
         _send(client)
     assert calls["n"] == 1
@@ -624,7 +655,17 @@ def test_send_message_does_not_retry_404():
         calls["n"] += 1
         return httpx.Response(404)
 
-    client = ZreadClient(transport=httpx.MockTransport(handler), token="tok", retries=5)
+    client = ZreadClient(transport=httpx.MockTransport(handler), token="tok", model="glm-5.3-flash", retries=5)
     with pytest.raises(ZreadNotFoundError):
         _send(client)
     assert calls["n"] == 1
+
+
+def test_send_message_json_error_body_raises():
+    """A non-SSE JSON body (invalid model) must surface, not return an empty answer."""
+    def handler(request):
+        return httpx.Response(200, json={"code": 1004, "msg": "no permission"})
+
+    client = ZreadClient(transport=httpx.MockTransport(handler), token="tok", model="glm-5.3-flash")
+    with pytest.raises(ZreadError, match="code 1004"):
+        _send(client)

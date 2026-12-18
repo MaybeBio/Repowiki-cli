@@ -228,7 +228,7 @@ DeepWiki 的 `ask` 在逆向后端提供数据时，还会附带 `summary`、`re
 | `CODEWIKI_CACHE_DIR` | CodeWiki 引导缓存目录 | `$XDG_CACHE_HOME` 或 `~/.cache` |
 | `ZREAD_TOKEN` | Zread `ask` / `submit` 的鉴权 token | — |
 | `ZREAD_LANG` | Zread 默认语言 | `en` |
-| `ZREAD_MODEL` | Zread `ask` 模型 | `glm-5.1` |
+| `ZREAD_MODEL` | Zread `ask` 模型（覆盖自动探测） | 自动探测（回退 `glm-5.3-flash`） |
 | `REPOWIKI_MOCK_TEXT` | mock MCP 结果（测试用） | — |
 | `REPOWIKI_DEVIN_MOCK` | mock 逆向回答（测试用） | — |
 | `REPOWIKI_CODEWIKI_MOCK` | mock CodeWiki 结果（测试用） | — |
@@ -270,17 +270,18 @@ repowiki-cli deepwiki ask REPO [QUESTION] \
   [--rich] [--json] [--save [PATH]] \
   [--mode fast|deep|codemap] [--id QUERY_ID] \
   [--sources] [--no-summary] [--context TEXT] [--repo REPO]... \
-  [--mermaid] [--stream] [--timeout SECONDS]
+  [--mermaid] [--stream] [--show-reasoning] [--show-tools] [--timeout SECONDS]
 ```
 
 带 `QUESTION` 则单次回答后退出；不带则进入交互式 REPL（输入 `/exit` 退出）。
 
 **后端路由。** 除非出现任一逆向参数，`ask` 使用 MCP 后端。`--mode`、`--id`、
-`--sources`、`--repo`、`--context`、`--no-summary`、`--stream` 中的任意一个都会
-切换到逆向后端。单独的 `--mermaid` **不会**切换后端——请与 `--mode codemap` 搭配。
+`--sources`、`--repo`、`--context`、`--no-summary`、`--stream`、`--show-reasoning`、
+`--show-tools` 中的任意一个都会切换到逆向后端。单独的 `--mermaid` **不会**切换后端
+——请与 `--mode codemap` 搭配。
 
-- `--mode fast|deep|codemap` — 引擎选择。底层映射：`fast` → `multihop_faster`、
-  `deep` → `agent`、`codemap` → `codemap`。
+- `--mode fast|deep|codemap` — 引擎选择。底层映射：`fast` → `multihop_mcp`、
+  `deep` → `omni`、`codemap` → `codemap`。
 - `--id QUERY_ID` — 复用之前的 query id 继续同一对话线程。
 - `--sources` — 为每条引用追加带行号的源码切片。
 - `--context TEXT` — 随问题附带额外上下文。
@@ -288,14 +289,17 @@ repowiki-cli deepwiki ask REPO [QUESTION] \
 - `--repo REPO` — 可重复；一次对多个仓库提问（位置参数 `repo` + 每个 `--repo`）。
 - `--mermaid` — 把 `codemap` 答案渲染成 Mermaid `flowchart TB`。若答案不是
   codemap，则告警并回退为纯文本。可粘贴到 mermaid.live、GitHub 或 VS Code 查看。
+- `--show-reasoning` — 显示 `deep` 引擎的思考过程（`omni` 的 agentic monologue）。
+- `--show-tools` — 显示 `deep` 引擎的工具调用轨迹（搜索了哪些文件等）。
 - `--stream` — 通过 WebSocket 逐字流式输出答案，然后追加摘要和源码。输出为纯
   文本，因此 `--rich` 无效。答案中途断开会降级为轮询。与 `--json` 一起使用时
-  无效。
+  无效。搭配 `--show-reasoning` 会先流式输出思考过程。
 - `--timeout SECONDS` — 逆向后端的回答超时（秒）。默认 `120`，`--mode deep` 为
   `300`。优先级高于 `DEEPWIKI_TIMEOUT`。
 - `--save [PATH]` — 把每个答案保存为 Markdown 文件（见「保存」）。
 - `--rich` — 用 `rich` 渲染答案。与 `--stream` 一起使用时无效。
-- `--json` — 输出 JSON 信封；交互模式下忽略。
+- `--json` — 输出 JSON 信封；交互模式下忽略。`deep` 模式的 JSON 会附带
+  `reasoning` 和 `tool_calls` 字段。
 
 ### 📇 `deepwiki list`
 
@@ -406,7 +410,7 @@ stats、query_id——`--json` 会全部携带。
 
 ```json
 {
-  "engine_id": "agent",
+  "engine_id": "omni",
   "user_query": "...",
   "keywords": [],
   "repo_names": ["owner/repo"],
@@ -418,7 +422,9 @@ stats、query_id——`--json` 会全部携带。
 }
 ```
 
-引擎映射：`fast` → `multihop_faster`，`deep` → `agent`，`codemap` → `codemap`。
+引擎映射：`fast` → `multihop_mcp`，`deep` → `omni`，`codemap` → `codemap`。
+（旧的 `multihop_faster` / `agent` 已被服务端下线，`multihop` 枚举值虽然仍被
+Pydantic 接受，但会返回 `400 Invalid engine_id`。）
 
 WebSocket 流上观测到的事件类型：`snapshot`、`file_contents`、`stats`、`chunk`、
 `reference`、`summary_chunk`、`summary_done`、`done`。流携带完整答案，因此流式结束
@@ -773,8 +779,11 @@ DevTools 控制台执行
 `JSON.parse(localStorage.getItem("CGX_AUTH_STORAGE")).state.token`，即可得到 token，
 把它设为 `ZREAD_TOKEN` 环境变量。
 
-- `--model MODEL` — 模型（默认 `glm-5.1`，或环境变量 `ZREAD_MODEL`）。对应网页端的
-  `CGX_CHAT_MODEL`（如 `glm-5.1`、`claude-sonnet-4.6`）。
+- `--model MODEL` — 模型。默认自动从 `GET /api/v1/chat/model` 探测服务器当前
+  可用模型（不可用时回退 `glm-5.3-flash`）；`--model` 或环境变量 `ZREAD_MODEL`
+  可显式覆盖。对应网页端的 `CGX_CHAT_MODEL`。发送一个服务端已下线的模型（如旧的
+  `glm-5.1`）会得到 `Zread API error (code 1004): no permission`，而不是静默的
+  空答案。
 - `--lang zh|en` — 语言。
 - `--rich` — 用 `rich` 渲染答案的 Markdown。与 `--stream` 一起使用时无效（流式输出为纯文本）。
 - `--json` — 输出 JSON 信封；交互模式下忽略。与 `--stream` 一起使用时无效。

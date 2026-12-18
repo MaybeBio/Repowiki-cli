@@ -11,7 +11,7 @@ from typing import Iterator
 from rich.console import Console
 from rich.markdown import Markdown
 
-from repowiki.shared.model import Answer, Reference, SourceFile
+from repowiki.shared.model import Answer, Reference, SourceFile, ToolCall
 
 _PAGE_DELIMITER = re.compile(r"^# Page: (.*)$", re.MULTILINE)
 _DETAILS_TAG = re.compile(r"</?details[^>]*>", re.IGNORECASE)
@@ -155,22 +155,49 @@ def _format_sources(references: list[Reference], sources: list[SourceFile], show
     return "\n".join(lines)
 
 
-def format_answer(answer: Answer, *, show_sources: bool = False) -> str:
+def _format_tool_calls(tool_calls: list[ToolCall]) -> str:
+    """Render an agentic tool-call trace as a compact Markdown section."""
+    lines = ["## Tool calls", ""]
+    for i, call in enumerate(tool_calls, 1):
+        name = call.tool_name or "tool"
+        bits = [name]
+        if call.tool_input:
+            snippet = json.dumps(call.tool_input, ensure_ascii=False)
+            if len(snippet) > 120:
+                snippet = snippet[:120] + "…"
+            bits.append(snippet)
+        if call.scanned_files:
+            bits.append(f"scanned {len(call.scanned_files)} files")
+        lines.append(f"{i}. " + " — ".join(bits))
+    return "\n".join(lines)
+
+
+def format_answer(
+    answer: Answer, *, show_sources: bool = False, show_reasoning: bool = False,
+    show_tools: bool = False,
+) -> str:
     """Render an Answer as Markdown (no outer header)."""
-    body = answer.body
-    parts = [body.strip()]
+    parts = [answer.body.strip()]
     if answer.summary:
         parts.append(f"## Summary\n\n{answer.summary.strip()}")
+    if show_reasoning and answer.reasoning:
+        parts.append(f"## Reasoning\n\n{answer.reasoning.strip()}")
+    if show_tools and answer.tool_calls:
+        parts.append(_format_tool_calls(answer.tool_calls))
     if answer.references:
         parts.append(_format_sources(answer.references, answer.sources, show_sources))
     return "\n\n".join(parts)
 
 
-def format_answer_tail(answer: Answer, *, show_sources: bool = False) -> str:
-    """Render an Answer's summary and sources (no body) for streamed output."""
+def format_answer_tail(
+    answer: Answer, *, show_sources: bool = False, show_tools: bool = False,
+) -> str:
+    """Render an Answer's summary, tools and sources (no body) for streamed output."""
     parts = []
     if answer.summary:
         parts.append(f"## Summary\n\n{answer.summary.strip()}")
+    if show_tools and answer.tool_calls:
+        parts.append(_format_tool_calls(answer.tool_calls))
     if answer.references:
         parts.append(_format_sources(answer.references, answer.sources, show_sources))
     return "\n\n".join(parts)

@@ -18,7 +18,7 @@ from websockets.exceptions import ConnectionClosedOK, WebSocketException
 
 from repowiki.services.deepwiki.client import ConnectionError, ToolError
 from repowiki.shared.github import GithubError, fetch_github_head, split_repo
-from repowiki.shared.model import Answer, Reference, SourceFile
+from repowiki.shared.model import Answer, Reference, SourceFile, ToolCall
 
 
 _CITE_RE = re.compile(r"<cite\s+([^>]*?)\s*/?>")
@@ -50,28 +50,73 @@ def _parse_cites(body: str) -> tuple[str, list[Reference]]:
     return _CITE_RE.sub(_replace, body), references
 
 
+def _clean_reference_path(file_path: str) -> str:
+    """Strip a leading ``Repo owner/name: `` prefix from a reference path.
+
+    The reverse API now emits reference paths as ``"Repo facebook/react: pkg/f.js"``;
+    store the bare path so rendering and JSON output stay clean. Non-prefixed
+    paths (e.g. from inline ``<cite>`` tags) pass through untouched.
+    """
+    if file_path.startswith("Repo "):
+        _, sep, rest = file_path.partition(": ")
+        if sep:
+            return rest
+    return file_path
+
+
 def parse_response(query: dict, query_id: str | None) -> Answer:
     """Assemble an Answer from a single query block's response events."""
     body: list[str] = []
     summary: list[str] = []
+    reasoning: list[str] = []
     references: list[Reference] = []
     sources: list[SourceFile] = []
     seen: set[tuple[str, str]] = set()
     stats: dict[str, float] = {}
+    tool_calls: list[ToolCall] = []
+    tools_by_id: dict[str, ToolCall] = {}
+    in_thoughts = False
 
     for event in query.get("response", []):
         kind = event.get("type")
         data = event.get("data")
         if kind == "chunk":
-            body.append(data)
+            # ``omni`` wraps its agentic monologue in thoughts_start/thoughts_end;
+            # those chunks are reasoning, not the answer.
+            (reasoning if in_thoughts else body).append(data)
         elif kind == "summary_chunk":
             summary.append(data)
+        elif kind == "thoughts_start":
+            in_thoughts = True
+        elif kind == "thoughts_end":
+            in_thoughts = False
+        elif kind == "tool_call_start":
+            tool = ToolCall(
+                tool_name=event.get("tool_name", ""),
+                tool_input=event.get("tool_input"),
+            )
+            tool_calls.append(tool)
+            call_id = event.get("tool_call_id")
+            if call_id:
+                tools_by_id[call_id] = tool
+        elif kind == "tool_call_scanned_file":
+            # Scanned-file events may arrive after another tool completed, so
+            # route by tool_call_id rather than assuming a "current" tool.
+            call_id = event.get("tool_call_id")
+            tool = tools_by_id.get(call_id) if call_id else None
+            if tool is not None and isinstance(data, dict):
+                repo = data.get("repo_name")
+                path = data.get("file_path") or ""
+                tool.scanned_files.append(f"{repo}:{path}" if repo else path)
+        elif kind == "tool_call_complete":
+            pass
         elif kind == "reference":
+            file_path = _clean_reference_path(data["file_path"]) if isinstance(data, dict) else ""
             references.append(
                 Reference(
-                    file_path=data["file_path"],
-                    range_start=data.get("range_start"),
-                    range_end=data.get("range_end"),
+                    file_path=file_path,
+                    range_start=data.get("range_start") if isinstance(data, dict) else None,
+                    range_end=data.get("range_end") if isinstance(data, dict) else None,
                 )
             )
             body.append(f"[{len(references)}]")
@@ -93,8 +138,10 @@ def parse_response(query: dict, query_id: str | None) -> Answer:
     return Answer(
         body=body_text,
         summary="".join(summary) or None,
+        reasoning="".join(reasoning) or None,
         references=references,
         sources=sources,
+        tool_calls=tool_calls,
         stats=stats,
         query_id=query_id,
     )
@@ -102,7 +149,7 @@ def parse_response(query: dict, query_id: str | None) -> Answer:
 
 DEFAULT_API_URL = "https://api.devin.ai"
 
-ENGINE_MAP = {"fast": "multihop_faster", "deep": "agent", "codemap": "codemap"}
+ENGINE_MAP = {"fast": "multihop_mcp", "deep": "omni", "codemap": "codemap"}
 
 
 def _http_detail(exc: httpx.HTTPStatusError) -> str:
@@ -199,6 +246,7 @@ class DevinClient:
         context: str = "",
         generate_summary: bool = True,
         on_chunk: Callable[[str], None] | None = None,
+        on_reasoning: Callable[[str], None] | None = None,
     ) -> Answer:
         engine_id = ENGINE_MAP.get(mode)
         if engine_id is None:
@@ -218,20 +266,31 @@ class DevinClient:
         async with httpx.AsyncClient(base_url=self.base_url, timeout=30.0) as client:
             await self._post_json("/ada/query", json=payload, client=client)
             if on_chunk is not None:
-                events = await self._stream_chunks(qid, on_chunk, timeout=timeout)
+                events = await self._stream_chunks(
+                    qid, on_chunk, on_reasoning, timeout=timeout
+                )
                 return parse_response({"response": events}, qid)
             return await self._poll_query(
                 qid, client=client, poll_interval=poll_interval, timeout=timeout
             )
 
     async def _stream_chunks(
-        self, qid: str, on_chunk: Callable[[str], None], *, timeout: float
+        self,
+        qid: str,
+        on_chunk: Callable[[str], None],
+        on_reasoning: Callable[[str], None] | None = None,
+        *,
+        timeout: float,
     ) -> list[dict]:
         """Stream events over the WebSocket, emitting answer text, until 'done'.
 
         Chunk text and inline citation markers (``[i]`` emitted at each
         ``reference`` event) are forwarded through ``on_chunk``, so the streamed
         body shows citations inline and lines up with the final ``## Sources``.
+
+        For agentic engines (``omni``), chunks between ``thoughts_start`` and
+        ``thoughts_end`` are the model's reasoning and go to ``on_reasoning``
+        instead, so they never pollute the streamed answer.
 
         Returns the full event list so the caller can assemble a complete
         Answer (body, summary, references, sources) without a follow-up GET.
@@ -240,6 +299,7 @@ class DevinClient:
         deadline = time.monotonic() + timeout
         events: list[dict] = []
         ref_count = 0
+        in_thoughts = False
         try:
             async with websockets.connect(ws_url) as ws:
                 while True:
@@ -264,8 +324,17 @@ class DevinClient:
                     if kind == "done":
                         break
                     events.append(msg)
-                    if kind == "chunk":
-                        on_chunk(msg.get("data", ""))
+                    if kind == "thoughts_start":
+                        in_thoughts = True
+                    elif kind == "thoughts_end":
+                        in_thoughts = False
+                    elif kind == "chunk":
+                        text = msg.get("data", "")
+                        if in_thoughts:
+                            if on_reasoning is not None:
+                                on_reasoning(text)
+                        else:
+                            on_chunk(text)
                     elif kind == "reference":
                         ref_count += 1
                         on_chunk(f"[{ref_count}]")

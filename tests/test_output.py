@@ -2,7 +2,7 @@ import io
 
 import pytest
 
-from repowiki.shared.model import Answer, Reference, SourceFile
+from repowiki.shared.model import Answer, Reference, SourceFile, ToolCall
 from repowiki.shared.output import (
     _prepare_markdown,
     filter_page,
@@ -99,6 +99,22 @@ def test_format_answer_includes_summary():
     a = Answer(body="body", summary="a summary")
     out = format_answer(a)
     assert "## Summary" in out and "a summary" in out
+
+
+def test_format_answer_shows_reasoning_and_tools_when_asked():
+    a = Answer(
+        body="body",
+        reasoning="think hard",
+        tool_calls=[ToolCall("codebase_search", {"query": "fiber"}, ["a/b:pkg/f.js"])],
+    )
+    out = format_answer(a)
+    assert "## Reasoning" not in out  # hidden by default
+    assert "## Tool calls" not in out
+    out = format_answer(a, show_reasoning=True, show_tools=True)
+    assert "## Reasoning" in out and "think hard" in out
+    assert "## Tool calls" in out
+    assert "codebase_search" in out
+    assert "scanned 1 files" in out
 
 
 def test_format_answer_sources_flag_adds_slices():

@@ -40,6 +40,52 @@ def codemap_to_mermaid(text: str) -> str | None:
     return _render(data["traces"])
 
 
+def codemap_to_markdown(text: str) -> str | None:
+    """Render a codemap JSON blob as readable Markdown, else None.
+
+    Surfaces the new per-trace prose (``traceGuide``) and ASCII tree
+    (``traceTextDiagram``) alongside the title/description and generation
+    timing from ``metadata`` — far more readable than the raw JSON.
+    """
+    try:
+        data = json.loads(text)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("traces"), list):
+        return None
+
+    parts: list[str] = []
+    title = data.get("title")
+    description = data.get("description")
+    if title:
+        parts.append(f"# {title}")
+    if description:
+        parts.append(str(description))
+    metadata = data.get("metadata") or {}
+    duration_ms = metadata.get("totalGenerationDurationMs")
+    if isinstance(duration_ms, (int, float)):
+        parts.append(f"_generated in {duration_ms / 1000:.1f}s_")
+
+    for trace in data["traces"]:
+        tid = trace.get("id")
+        ttitle = trace.get("title")
+        if tid and ttitle:
+            heading = f"{tid}. {ttitle}"
+        elif tid or ttitle:
+            heading = str(tid or ttitle)
+        else:
+            heading = "Trace"
+        parts.append(f"## {heading}")
+        guide = trace.get("traceGuide")
+        if guide:
+            parts.append(str(guide))
+        diagram = trace.get("traceTextDiagram")
+        if diagram:
+            parts.append(f"```text\n{diagram}\n```")
+
+    return "\n\n".join(parts)
+
+
 def _render(traces: list[dict]) -> str:
     lines = ["flowchart TB"]
     for i, trace in enumerate(traces):

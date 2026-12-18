@@ -122,8 +122,8 @@ def _resolve_lang(lang: Optional[str]) -> str:
     return lang or os.environ.get("ZREAD_LANG") or "en"
 
 
-def _resolve_model(model: Optional[str]) -> str:
-    return model or os.environ.get("ZREAD_MODEL") or "glm-5.1"
+def _resolve_model(model: Optional[str]) -> Optional[str]:
+    return model or os.environ.get("ZREAD_MODEL") or None
 
 
 def _make_client(
@@ -453,7 +453,7 @@ def contents(
 def ask(
     repo: str = typer.Argument(..., help="Repository (owner/repo or GitHub URL)"),
     question: Optional[str] = typer.Argument(None, help="Question (omit for interactive mode)"),
-    model: Optional[str] = typer.Option(None, "--model", help="Model (glm-5.1|claude-sonnet-4.6)"),
+    model: Optional[str] = typer.Option(None, "--model", help="Model (default: auto-detect from zread.ai)"),
     lang: Optional[str] = typer.Option(None, "--lang", help="Language (zh|en)"),
     rich: bool = typer.Option(False, "--rich", help="Render Markdown with rich"),
     json: bool = typer.Option(False, "--json", help="Emit machine-readable JSON"),
