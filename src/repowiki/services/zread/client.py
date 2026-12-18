@@ -69,6 +69,15 @@ def _error_detail(resp: httpx.Response) -> str:
     return resp.text.strip()[:500]
 
 
+def _json_body_code(resp: httpx.Response) -> int | None:
+    """Return the ``code`` field of a JSON response body, else None."""
+    try:
+        data = resp.json()
+    except json.JSONDecodeError:
+        return None
+    return data.get("code") if isinstance(data, dict) else None
+
+
 def _json_body_error(resp: httpx.Response, url: str) -> ZreadError:
     """Turn a non-SSE JSON body into a descriptive ZreadError.
 
@@ -188,7 +197,7 @@ class ZreadClient:
         self._transport = transport
         self._lang = lang
         self._model = model  # None → auto-detect from /chat/model
-        self._token = token
+        self._token = token.strip() if token else None
         self._retries = retries
         self._resolved_model: str | None = None
 
@@ -301,6 +310,10 @@ class ZreadClient:
             models = []
         self._resolved_model = models[0] if models else DEFAULT_MODEL
         return self._resolved_model
+
+    def _invalidate_model(self) -> None:
+        """Drop the cached auto-detected model so the next ask re-detects it."""
+        self._resolved_model = None
 
     async def search_repos(self, query: str) -> list:
         resp = await self._request(
@@ -507,6 +520,10 @@ class ZreadClient:
             "context": context,
             "model": await self._resolve_model(),
         }
+        # Whether we already re-detected the auto model after a rejection. A
+        # single re-detection turns "model retired upstream" into a self-heal
+        # instead of a hard failure; it stays bounded so it can never loop.
+        model_refreshed = False
         for attempt in range(1, self._retries + 1):
             # Once chunks have reached the caller, a retry would replay them, so
             # a drop is only recoverable while nothing has been emitted yet.
@@ -557,8 +574,20 @@ class ZreadClient:
                             content_type = resp.headers.get("content-type", "")
                             if "text/event-stream" not in content_type:
                                 # A JSON body (e.g. {"code":1004,"msg":"no permission"})
-                                # is an error, not an empty answer. Surface it.
+                                # is an error, not an empty answer. Surface it —
+                                # but first, if the model was auto-detected, the
+                                # server may have just retired it: re-detect once
+                                # and retry with the new model.
                                 await resp.aread()
+                                if (
+                                    not model_refreshed
+                                    and self._model is None
+                                    and _json_body_code(resp) not in (None, 0)
+                                ):
+                                    model_refreshed = True
+                                    self._invalidate_model()
+                                    body["model"] = await self._resolve_model()
+                                    continue
                                 raise _json_body_error(resp, url)
                             async for line in resp.aiter_lines():
                                 if parser.feed(line):

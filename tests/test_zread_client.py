@@ -669,3 +669,45 @@ def test_send_message_json_error_body_raises():
     client = ZreadClient(transport=httpx.MockTransport(handler), token="tok", model="glm-5.3-flash")
     with pytest.raises(ZreadError, match="code 1004"):
         _send(client)
+
+
+def test_send_message_self_heals_retired_auto_model():
+    """An auto-detected model rejected by the server is re-detected once and retried."""
+    state = {"model_calls": 0, "msg_models": []}
+
+    def handler(request):
+        url = str(request.url)
+        if "/chat/model" in url:
+            state["model_calls"] += 1
+            mid = "old-model" if state["model_calls"] == 1 else "new-model"
+            return httpx.Response(200, json={"code": 0, "data": [{"id": mid}]})
+        if "/message" in url:
+            state["msg_models"].append(json.loads(request.content)["model"])
+            if len(state["msg_models"]) == 1:
+                return httpx.Response(200, json={"code": 1004, "msg": "no permission"})
+            body = _sse(_answer("healed"), _DONE)
+            return httpx.Response(200, content=body, headers={"content-type": "text/event-stream"})
+        return httpx.Response(404)
+
+    client = ZreadClient(transport=httpx.MockTransport(handler), token="tok")
+    text, _ = _send(client)
+    assert text == "healed"
+    assert state["msg_models"] == ["old-model", "new-model"]
+    assert state["model_calls"] == 2
+
+
+def test_send_message_explicit_model_is_not_overridden():
+    """A user-specified model that is rejected must surface, not be swapped."""
+    state = {"msg_calls": 0}
+
+    def handler(request):
+        url = str(request.url)
+        if "/message" in url:
+            state["msg_calls"] += 1
+            return httpx.Response(200, json={"code": 1004, "msg": "no permission"})
+        return httpx.Response(404)
+
+    client = ZreadClient(transport=httpx.MockTransport(handler), token="tok", model="my-model")
+    with pytest.raises(ZreadError, match="code 1004"):
+        _send(client)
+    assert state["msg_calls"] == 1  # no re-detection for an explicit model

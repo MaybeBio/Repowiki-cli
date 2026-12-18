@@ -426,6 +426,8 @@ stats、query_id——`--json` 会全部携带。
 （旧的 `multihop_faster` / `agent` 已被服务端下线，`multihop` 枚举值虽然仍被
 Pydantic 接受，但会返回 `400 Invalid engine_id`。）
 
+> 上游接口失效时的排查与修复，见 **[接口维护手册](docs/maintenance.md)**。
+
 WebSocket 流上观测到的事件类型：`snapshot`、`file_contents`、`stats`、`chunk`、
 `reference`、`summary_chunk`、`summary_done`、`done`。流携带完整答案，因此流式结束
 后无需再 `GET` —— `parse_response` 直接从事件组装 `Answer`。

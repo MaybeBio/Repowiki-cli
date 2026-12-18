@@ -452,6 +452,9 @@ Engine mapping: `fast` → `multihop_mcp`, `deep` → `omni`, `codemap` → `cod
 (The old `multihop_faster` / `agent` ids are retired; the `multihop` enum value
 is still accepted by Pydantic but returns `400 Invalid engine_id`.)
 
+> When an upstream interface drifts, see the
+> **[maintenance guide](docs/maintenance.md)** for how to detect and fix it.
+
 WebSocket event types observed on the stream: `snapshot`, `file_contents`,
 `stats`, `chunk`, `reference`, `summary_chunk`, `summary_done`, `done`. The
 stream carries the complete answer, so no follow-up `GET` is needed after
