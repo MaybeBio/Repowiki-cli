@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import ssl
+from pathlib import Path
 
 import httpx
 
@@ -25,6 +27,12 @@ USER_AGENT = (
 )
 # Fallback used when no model is configured and /chat/model is unreachable.
 DEFAULT_MODEL = "glm-5.3-flash"
+# zread.ai rejects a message for a retired/unauthorized model with this code.
+MODEL_REJECTED_CODE = 1004
+# Token file read as a fallback after the ZREAD_TOKEN environment variable.
+TOKEN_FILE = Path.home() / ".zread_token"
+
+
 class ZreadError(Exception):
     """Base error for Zread."""
 
@@ -46,6 +54,22 @@ def _split(repo: str) -> tuple[str, str]:
     if not name:
         raise ValueError(f"invalid repo: {repo!r}")
     return owner, name
+
+
+def load_token(explicit: str | None = None) -> str | None:
+    """Resolve the Zread token: explicit value > ``ZREAD_TOKEN`` > ``~/.zread_token``."""
+    if explicit:
+        token = explicit.strip()
+        if token:
+            return token
+    token = (os.environ.get("ZREAD_TOKEN") or "").strip()
+    if token:
+        return token
+    try:
+        token = TOKEN_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    return token or None
 
 
 def _is_cert_error(exc: BaseException) -> bool:
@@ -575,14 +599,17 @@ class ZreadClient:
                             if "text/event-stream" not in content_type:
                                 # A JSON body (e.g. {"code":1004,"msg":"no permission"})
                                 # is an error, not an empty answer. Surface it —
-                                # but first, if the model was auto-detected, the
-                                # server may have just retired it: re-detect once
-                                # and retry with the new model.
+                                # but first, if the model was auto-detected and the
+                                # server rejected it as retired (code 1004), re-detect
+                                # once and retry with the new model. Gate on the
+                                # specific code so unrelated errors (quota, token)
+                                # are not re-sent, and only retry while attempts remain.
                                 await resp.aread()
                                 if (
                                     not model_refreshed
                                     and self._model is None
-                                    and _json_body_code(resp) not in (None, 0)
+                                    and _json_body_code(resp) == MODEL_REJECTED_CODE
+                                    and attempt < self._retries
                                 ):
                                     model_refreshed = True
                                     self._invalidate_model()

@@ -335,7 +335,7 @@ def test_cp_writes_files(monkeypatch, tmp_path):
 
 
 def test_submit_skips_without_token(monkeypatch):
-    monkeypatch.delenv("ZREAD_TOKEN", raising=False)
+    monkeypatch.setattr("repowiki.services.zread.cli.load_token", lambda _explicit=None: None)
     result = runner.invoke(zread_app, ["submit", "owner/example"])
     assert result.exit_code == 0
     assert "ZREAD_TOKEN is not set" in result.output

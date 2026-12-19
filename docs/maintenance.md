@@ -48,7 +48,7 @@ python scripts/smoke.py
 - **含义**：上游把引擎 id 换名/下线了。
 - **修**：按 422 里列的合法 id 更新 `devin.py` 的 `ENGINE_MAP`。
   - 注意：`multihop` 虽在枚举里，但实际返回 `400 Invalid engine_id`，是死值，别用。
-- **验证**：`python scripts/smoke.py --skip mcp zread codemap`（跑 fast+deep）。
+- **验证**：`python scripts/smoke.py --skip mcp --skip zread --skip codemap`（跑 fast+deep）。
 
 ### 事件类型（解析时要注意）
 
@@ -95,7 +95,7 @@ python scripts/smoke.py
 | 模型列表 | `GET /api/v1/chat/model`（需 Bearer token）→ 自动探测 |
 | 回退模型 | `DEFAULT_MODEL` = `glm-5.3-flash` |
 | 发起对话 | `POST /api/v1/talk` 建 talk，再 `POST /api/v1/talk/{id}/message`（SSE） |
-| token | `ZREAD_TOKEN` 环境变量，或 `~/.zread_token` |
+| token | `ZREAD_TOKEN` 环境变量（优先），否则读 `~/.zread_token` |
 
 ### 失效症状与修法
 
@@ -105,7 +105,9 @@ python scripts/smoke.py
   通常无需人工干预。
 - **仍需人工修**：若自愈后仍失败（`/chat/model` 返回空或探测失败），更新
   `DEFAULT_MODEL` 回退值，或排查 `/chat/model` 是否加了新鉴权。
-- **验证**：`python scripts/smoke.py --skip fast deep codemap mcp`（跑 zread），或
+- **注意**：若设置了 `ZREAD_MODEL` 环境变量（或 `--model`），会被当作**显式模型**，
+  被拒时**不会**自愈。若一直报 1004，先 `unset ZREAD_MODEL` 让客户端重新自动探测。
+- **验证**：`python scripts/smoke.py --skip fast --skip deep --skip codemap --skip mcp`（跑 zread），或
   `curl -sS https://zread.ai/api/v1/chat/model -H "Authorization: Bearer $TOKEN"` 看当前模型。
 
 ### 历史变更

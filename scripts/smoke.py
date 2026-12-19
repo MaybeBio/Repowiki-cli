@@ -20,12 +20,11 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import os
 import sys
 
 from repowiki.services.deepwiki.client import DeepWikiClient
 from repowiki.services.deepwiki.devin import DevinClient
-from repowiki.services.zread.client import ZreadClient
+from repowiki.services.zread.client import ZreadClient, load_token
 
 DEFAULT_REPO = "facebook/react"
 DEFAULT_QUESTION = "What is the main entry point of this repository?"
@@ -60,7 +59,7 @@ async def _mcp(repo: str, question: str) -> str:
 
 
 async def _zread(repo: str, question: str) -> str | None:
-    token = os.environ.get("ZREAD_TOKEN")
+    token = load_token()
     if not token:
         return None  # skip: no token configured
     text = await ZreadClient(token=token).ask(repo, question)
@@ -82,7 +81,7 @@ async def _run(name: str, fn, repo: str, question: str) -> tuple[str, str, str]:
     try:
         detail = await fn(repo, question)
         if detail is None:
-            return name, "SKIP", "no ZREAD_TOKEN"
+            return name, "SKIP", "no token (ZREAD_TOKEN or ~/.zread_token)"
         return name, "PASS", detail
     except Exception as exc:  # noqa: BLE001 — a canary reports, never crashes
         return name, "FAIL", str(exc)

@@ -11,6 +11,7 @@ from repowiki.services.zread.client import (
     ZreadError,
     ZreadNotFoundError,
     _parse_sse_body,
+    load_token,
 )
 from repowiki.shared.async_ import run_async
 
@@ -368,6 +369,34 @@ def test_resolve_model_falls_back_when_fetch_fails():
     assert run_async(client._resolve_model()) == "glm-5.3-flash"
 
 
+def test_load_token_prefers_explicit(monkeypatch):
+    monkeypatch.setenv("ZREAD_TOKEN", "env-tok")
+    assert load_token("  explicit-tok  ") == "explicit-tok"
+
+
+def test_load_token_reads_env(monkeypatch):
+    monkeypatch.setenv("ZREAD_TOKEN", "env-tok")
+    assert load_token() == "env-tok"
+
+
+def test_load_token_reads_file(monkeypatch, tmp_path):
+    import repowiki.services.zread.client as mod
+
+    monkeypatch.delenv("ZREAD_TOKEN", raising=False)
+    token_file = tmp_path / ".zread_token"
+    token_file.write_text("file-tok\n")
+    monkeypatch.setattr(mod, "TOKEN_FILE", token_file)
+    assert load_token() == "file-tok"
+
+
+def test_load_token_none_when_absent(monkeypatch, tmp_path):
+    import repowiki.services.zread.client as mod
+
+    monkeypatch.delenv("ZREAD_TOKEN", raising=False)
+    monkeypatch.setattr(mod, "TOKEN_FILE", tmp_path / ".zread_token")
+    assert load_token() is None
+
+
 def test_ask_flow(monkeypatch):
     import repowiki.services.zread.client as mod
 
@@ -711,3 +740,45 @@ def test_send_message_explicit_model_is_not_overridden():
     with pytest.raises(ZreadError, match="code 1004"):
         _send(client)
     assert state["msg_calls"] == 1  # no re-detection for an explicit model
+
+
+def test_send_message_does_not_self_heal_on_other_error_code():
+    """A non-retirement error (quota, token) must surface without a re-detect/resend."""
+    state = {"model_calls": 0, "msg_calls": 0}
+
+    def handler(request):
+        url = str(request.url)
+        if "/chat/model" in url:
+            state["model_calls"] += 1
+            return httpx.Response(200, json={"code": 0, "data": [{"id": "glm-5.3-flash"}]})
+        if "/message" in url:
+            state["msg_calls"] += 1
+            return httpx.Response(200, json={"code": 1005, "msg": "quota exceeded"})
+        return httpx.Response(404)
+
+    client = ZreadClient(transport=httpx.MockTransport(handler), token="tok")
+    with pytest.raises(ZreadError, match="1005"):
+        _send(client)
+    assert state["msg_calls"] == 1
+    assert state["model_calls"] == 1  # only the initial resolve, no re-detect
+
+
+def test_send_message_surfaces_model_error_on_last_attempt():
+    """On the final attempt a rejected model is surfaced, not misreported as a connection error."""
+    state = {"model_calls": 0, "msg_calls": 0}
+
+    def handler(request):
+        url = str(request.url)
+        if "/chat/model" in url:
+            state["model_calls"] += 1
+            return httpx.Response(200, json={"code": 0, "data": [{"id": "glm-5.3-flash"}]})
+        if "/message" in url:
+            state["msg_calls"] += 1
+            return httpx.Response(200, json={"code": 1004, "msg": "no permission"})
+        return httpx.Response(404)
+
+    client = ZreadClient(transport=httpx.MockTransport(handler), token="tok", retries=1)
+    with pytest.raises(ZreadError, match="1004"):
+        _send(client)
+    assert state["msg_calls"] == 1
+    assert state["model_calls"] == 1  # no re-detect when out of attempts

@@ -16,6 +16,7 @@ from repowiki.services.zread.client import (
     ZreadConnectionError,
     ZreadError,
     ZreadNotFoundError,
+    load_token,
 )
 from repowiki.services.zread.flight import Page
 from repowiki.shared.async_ import run_async
@@ -132,7 +133,7 @@ def _make_client(
     return ZreadClient(
         lang=_resolve_lang(lang),
         model=_resolve_model(model),
-        token=token or os.environ.get("ZREAD_TOKEN") or None,
+        token=load_token(token),
     )
 
 
@@ -689,7 +690,7 @@ def submit(
 ) -> None:
     """Submit a repository for indexing on zread.ai (requires ZREAD_TOKEN)."""
     resolved = _resolve_repo(repo, json)
-    if not os.environ.get("ZREAD_TOKEN"):
+    if not load_token():
         message = "ZREAD_TOKEN is not set; skipping submit. Set it to submit a repo for indexing."
         if json:
             typer.echo(format_error_json("missing_token", message), err=True)
