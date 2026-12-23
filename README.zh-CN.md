@@ -61,6 +61,7 @@
   - [🧜 DeepWiki Mermaid](#-deepwiki-mermaid)
   - [🍳 DeepWiki 组合实践方案](#-deepwiki-组合实践方案)
   - [🔌 DeepWiki MCP 服务](#-deepwiki-mcp-服务)
+  - [🧩 repowiki MCP 服务](#-repowiki-mcp-服务)
 - [🔷 CodeWiki](#-codewiki)
   - [📋 `codewiki structure`](#-codewiki-structure)
   - [📄 `codewiki contents`](#-codewiki-contents)
@@ -615,6 +616,31 @@ claude mcp add -s user -t http deepwiki https://mcp.deepwiki.com/mcp
 私有仓库不在 `repowiki-cli` 支持范围内；请使用带 Devin API key 的
 [Devin MCP 服务](https://docs.devin.ai/work-with-devin/devin-mcp)。完整文档索引在
 <https://docs.devin.ai/llms.txt>。
+
+### 🧩 repowiki MCP 服务
+
+安装 `pyrepowiki-cli` 的同时也会提供本地 stdio MCP 服务 `repowiki-mcp`，
+通过 13 个只读工具暴露 DeepWiki、CodeWiki、Zread 的能力（`structure`、`contents`、
+`ask`、`stat`，以及 Zread 的 `search`）。添加到 Claude Code：
+
+```bash
+claude mcp add repowiki -- repowiki-mcp
+```
+
+或添加到 VS Code / Copilot 的 `.vscode/mcp.json`：
+
+```json
+{
+  "servers": {
+    "repowiki": {
+      "type": "stdio",
+      "command": "repowiki-mcp"
+    }
+  }
+}
+```
+
+完整工具列表、环境变量见 [docs/mcp.md](docs/mcp.md)。
 
 
 ## 🔷 CodeWiki

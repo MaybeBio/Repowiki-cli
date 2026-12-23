@@ -29,6 +29,7 @@ Issues = "https://github.com/MaybeBio/Repowiki-cli/issues"
 
 [project.scripts]
 repowiki-cli = "repowiki.cli:main"
+repowiki-mcp = "repowiki.mcp.server:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/repowiki"]

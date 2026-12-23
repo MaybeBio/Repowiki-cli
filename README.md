@@ -62,6 +62,7 @@ One binary · one command surface · three wiki services: **DeepWiki** · **Goog
   - [🧜 DeepWiki Mermaid](#-deepwiki-mermaid)
   - [🍳 DeepWiki usage recipes](#-deepwiki-usage-recipes)
   - [🔌 DeepWiki MCP server](#-deepwiki-mcp-server)
+  - [🧩 repowiki MCP server](#-repowiki-mcp-server)
 - [🔷 CodeWiki](#-codewiki)
   - [📋 `codewiki structure`](#-codewiki-structure)
   - [📄 `codewiki contents`](#-codewiki-contents)
@@ -654,6 +655,33 @@ Private repositories are out of scope for `repowiki-cli`; use the
 [Devin MCP server](https://docs.devin.ai/work-with-devin/devin-mcp) with a Devin
 API key. The full documentation index lives at
 <https://docs.devin.ai/llms.txt>.
+
+### 🧩 repowiki MCP server
+
+Installing `pyrepowiki-cli` also provides a local stdio MCP server,
+`repowiki-mcp`, exposing 13 read-only tools across DeepWiki, CodeWiki, and
+Zread (`structure`, `contents`, `ask`, `stat`, plus Zread `search`). Add it to
+Claude Code:
+
+```bash
+claude mcp add repowiki -- repowiki-mcp
+```
+
+or to VS Code / Copilot `.vscode/mcp.json`:
+
+```json
+{
+  "servers": {
+    "repowiki": {
+      "type": "stdio",
+      "command": "repowiki-mcp"
+    }
+  }
+}
+```
+
+See [docs/mcp.md](docs/mcp.md) for the full tool list, environment variables,
+and details.
 
 ## 🔷 CodeWiki
 
