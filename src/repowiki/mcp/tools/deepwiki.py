@@ -7,12 +7,21 @@ from typing import Literal, get_args
 from mcp.server.fastmcp import FastMCP
 
 from repowiki.services.deepwiki.client import DeepWikiClient
-from repowiki.services.deepwiki.codemap import codemap_to_markdown
+from repowiki.services.deepwiki.codemap import codemap_to_markdown, codemap_to_mermaid
 from repowiki.services.deepwiki.devin import DevinClient
-from repowiki.shared.output import filter_page, format_answer
+from repowiki.shared.export import export_pages
+from repowiki.shared.github import format_stale
+from repowiki.shared.output import (
+    filter_page,
+    format_answer,
+    format_list,
+    format_status,
+    format_warm,
+    split_pages,
+)
 from repowiki.shared.repo import normalize_repo
 
-from ..common import require_question, resolve_timeout
+from ..common import require_nonempty, require_question, resolve_timeout
 from ..runtime import runtime
 
 _AskMode = Literal["fast", "deep", "codemap"]
@@ -63,6 +72,11 @@ async def deepwiki_ask(
     extra_repos: list[str] | None = None,
     sources: bool = False,
     timeout: float | None = None,
+    query_id: str | None = None,
+    show_reasoning: bool = False,
+    show_tools: bool = False,
+    no_summary: bool = False,
+    mermaid: bool = False,
 ) -> str:
     """Ask DeepWiki a question about a repository.
 
@@ -80,9 +94,15 @@ async def deepwiki_ask(
         extra_repos: Additional repository references to consult.
         sources: Include source file references in the formatted answer.
         timeout: Optional positive timeout in seconds for the advanced backend.
+        query_id: Optional query id to continue a previous thread (advanced backend).
+        show_reasoning: Include the agent's reasoning trace (advanced backend).
+        show_tools: Include the agent's tool-call trace (advanced backend).
+        no_summary: Skip summary generation (advanced backend).
+        mermaid: Render a codemap answer as a Mermaid diagram when available.
 
     Returns:
-        Markdown answer, optionally with a sources section.
+        Markdown answer, a Mermaid diagram when requested and available, or
+        the answer with optional sources, reasoning, and tool sections.
     """
     require_question(question)
     if mode is not None and mode not in _VALID_MODES:
@@ -99,6 +119,10 @@ async def deepwiki_ask(
         or bool(extra_repos)
         or sources
         or timeout is not None
+        or query_id is not None
+        or show_reasoning
+        or show_tools
+        or no_summary
     )
     if use_reverse:
         repos = [resolved, *[normalize_repo(r) for r in extra_repos or []]]
@@ -107,10 +131,16 @@ async def deepwiki_ask(
             repos,
             question,
             mode=resolved_mode,
+            query_id=query_id,
             context=context or "",
+            generate_summary=not no_summary,
             timeout=resolve_timeout(resolved_mode, timeout),
         )
         if resolved_mode == "codemap":
+            if mermaid:
+                diagram = codemap_to_mermaid(answer.body)
+                if diagram is not None:
+                    return diagram
             rendered = codemap_to_markdown(answer.body)
             if rendered is not None:
                 answer.body = rendered
@@ -118,14 +148,30 @@ async def deepwiki_ask(
         answer = await runtime.deepwiki_call(
             DeepWikiClient, lambda client: client.ask_question(resolved, question)
         )
-    return format_answer(answer, show_sources=sources)
+    if mermaid:
+        diagram = codemap_to_mermaid(answer.body)
+        if diagram is not None:
+            return diagram
+    return format_answer(
+        answer,
+        show_sources=sources,
+        show_reasoning=show_reasoning,
+        show_tools=show_tools,
+    )
 
 
-async def deepwiki_stat(repo: str) -> str:
+def _short_sha(entry_id: str) -> str:
+    last = entry_id.rsplit("/", 1)[-1] if entry_id else ""
+    return last.split("::", 1)[0]
+
+
+async def deepwiki_stat(repo: str, stale: bool = False) -> str:
     """Return DeepWiki index metadata for a repository.
 
     Args:
         repo: Repository reference, e.g. ``owner/repo`` or a GitHub URL.
+        stale: Compare the indexed commit against GitHub HEAD and append a
+            staleness verdict.
 
     Returns:
         Markdown bullet list of index fields, or ``"No data."`` when the index
@@ -144,7 +190,7 @@ async def deepwiki_stat(repo: str) -> str:
     if entry.get("repo_name"):
         lines.append(f"- repo: {entry['repo_name']}")
     if entry.get("id"):
-        short_sha = entry["id"].rsplit("/", 1)[-1].split("::", 1)[0]
+        short_sha = _short_sha(entry["id"])
         lines.append(f"- commit: {short_sha}")
     last_modified = entry.get("last_modified")
     if last_modified is not None and str(last_modified).strip():
@@ -162,10 +208,135 @@ async def deepwiki_stat(repo: str) -> str:
     description = entry.get("description")
     if description is not None and str(description).strip():
         lines.append(f"- description: {description}")
-    return "\n".join(lines) if lines else "No data."
+    text = "\n".join(lines) if lines else "No data."
+    if stale:
+        head = await client.github_head(resolved)
+        text += "\n\n" + format_stale(
+            {
+                "wiki_sha": _short_sha(entry.get("id") or ""),
+                "github_sha": head.get("sha") or "",
+                "github_when": head.get("when") or "",
+            }
+        )
+    return text
+
+
+async def deepwiki_list(search: str) -> str:
+    """Search DeepWiki's indexed public repositories.
+
+    Args:
+        search: Non-empty search term, e.g. a repository name or keyword.
+
+    Returns:
+        Markdown list of matching indexed repos, or a no-results message.
+    """
+    require_nonempty(search, "search")
+    client = DevinClient(**runtime.devin_kwargs())
+    result = await client.list_public_indexes(search)
+    return format_list(result or {})
+
+
+async def deepwiki_status(repo: str) -> str:
+    """Check a repository's indexing status on DeepWiki.
+
+    Args:
+        repo: Repository reference, e.g. ``owner/repo`` or a GitHub URL.
+
+    Returns:
+        A line of the form ``owner/repo: <status>``.
+    """
+    resolved = normalize_repo(repo)
+    client = DevinClient(**runtime.devin_kwargs())
+    result = await client.public_repo_indexing_status(resolved)
+    return format_status(resolved, result or {})
+
+
+async def deepwiki_get(
+    query_id: str,
+    sources: bool = False,
+    show_reasoning: bool = False,
+    show_tools: bool = False,
+    mermaid: bool = False,
+) -> str:
+    """Retrieve the result of a previous DeepWiki query by id.
+
+    Args:
+        query_id: Query id returned from an earlier ``deepwiki_ask`` call.
+        sources: Include source file references in the answer.
+        show_reasoning: Include the agent's reasoning trace.
+        show_tools: Include the agent's tool-call trace.
+        mermaid: Render the answer as a Mermaid diagram when it is a codemap.
+
+    Returns:
+        Markdown answer, the Mermaid diagram when requested and available, or
+        the formatted text answer otherwise.
+    """
+    require_nonempty(query_id, "query_id")
+    client = DevinClient(**runtime.devin_kwargs())
+    answer = await client.get_query(query_id)
+    if mermaid:
+        diagram = codemap_to_mermaid(answer.body)
+        if diagram is not None:
+            return diagram
+    return format_answer(
+        answer,
+        show_sources=sources,
+        show_reasoning=show_reasoning,
+        show_tools=show_tools,
+    )
+
+
+async def deepwiki_warm(repo: str) -> str:
+    """Pre-warm a repository's documentation cache on DeepWiki.
+
+    Args:
+        repo: Repository reference, e.g. ``owner/repo`` or a GitHub URL.
+
+    Returns:
+        A short confirmation line such as ``warmed owner/repo (OK)``.
+    """
+    resolved = normalize_repo(repo)
+    client = DevinClient(**runtime.devin_kwargs())
+    result = await client.warm_public_repo(resolved)
+    return format_warm(resolved, result or {})
+
+
+async def deepwiki_cp(repo: str, output_dir: str | None = None) -> str:
+    """Export a repository's DeepWiki documentation as Markdown files.
+
+    Writes one ``NN-title.md`` per page plus ``llms.txt``, ``README.md``, and
+    ``llms-full.txt``. ``output_dir`` may be absolute or relative to the MCP
+    server's current working directory; when omitted it defaults to
+    ``owner_repo``.
+
+    Args:
+        repo: Repository reference, e.g. ``owner/repo`` or a GitHub URL.
+        output_dir: Optional destination directory.
+
+    Returns:
+        A confirmation line ``Exported N pages to <dir>``.
+    """
+    resolved = normalize_repo(repo)
+    out = output_dir or resolved.replace("/", "_")
+    text = await runtime.deepwiki_call(
+        DeepWikiClient, lambda client: client.read_wiki_contents(resolved)
+    )
+    pages = split_pages(text)
+    count = export_pages(out, resolved, pages, text)
+    return f"Exported {count} pages to {out}"
 
 
 def register(mcp: FastMCP) -> None:
     """Attach the DeepWiki tools to a FastMCP server."""
-    for fn in (deepwiki_structure, deepwiki_contents, deepwiki_ask, deepwiki_stat):
+    for fn in (
+        deepwiki_structure,
+        deepwiki_contents,
+        deepwiki_ask,
+        deepwiki_stat,
+        deepwiki_list,
+        deepwiki_status,
+        deepwiki_get,
+        deepwiki_warm,
+        deepwiki_cp,
+    ):
         mcp.tool()(fn)

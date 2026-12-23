@@ -11,6 +11,8 @@ from repowiki.services.zread.client import (
     ZreadNotFoundError,
     load_token,
 )
+from repowiki.shared.export import export_pages_named, fetch_pages
+from repowiki.shared.github import format_stale
 from repowiki.shared.repo import normalize_repo
 
 from ..common import require_nonempty, require_question, resolve_lang, resolve_model
@@ -169,12 +171,16 @@ async def zread_search(repo: str, query: str, lang: str | None = None) -> str:
     return _format_search(results)
 
 
-async def zread_stat(repo: str, lang: str | None = None) -> str:
+async def zread_stat(
+    repo: str, lang: str | None = None, stale: bool = False
+) -> str:
     """Return Zread metadata (repo info) for a repository.
 
     Args:
         repo: Repository reference, e.g. ``owner/repo`` or a GitHub URL.
         lang: Optional wiki language (``zh`` or ``en``).
+        stale: Compare ``last_commit`` against GitHub HEAD and append a
+            staleness verdict.
 
     Returns:
         Markdown bullet list of metadata fields, or ``"No data."`` when empty.
@@ -186,18 +192,252 @@ async def zread_stat(repo: str, lang: str | None = None) -> str:
         ("zread", "info", lang_value, resolved),
         lambda: client.repo_info(resolved),
     )
-    if not data:
-        return "No data."
+    if data:
+        lines = []
+        for k, v in data.items():
+            if k == "last_commit":
+                lines.append(f"- {k}: {_format_last_commit(v)}")
+            else:
+                lines.append(f"- {k}: {v}")
+        text = "\n".join(lines)
+    else:
+        text = "No data."
+    if stale:
+        last_commit = data.get("last_commit") if isinstance(data, dict) else None
+        zread_sha = (
+            last_commit.get("hash") if isinstance(last_commit, dict) else None
+        )
+        head = await client.github_head(resolved)
+        text += "\n\n" + format_stale(
+            {
+                "wiki_sha": zread_sha or "",
+                "github_sha": head.get("sha") or "",
+                "github_when": head.get("when") or "",
+            }
+        )
+    return text
+
+
+def _repo_name(item: dict) -> str:
+    for key in ("name", "repo", "repo_name", "full_name", "slug"):
+        if item.get(key):
+            return str(item[key])
+    owner = item.get("owner")
+    if owner:
+        name = item.get("name")
+        return f"{owner}/{name}" if name else str(owner)
+    return str(item.get("id", "?"))
+
+
+def _format_repos(items: list) -> str:
+    if not items:
+        return "No results."
     lines = []
-    for k, v in data.items():
-        if k == "last_commit":
-            lines.append(f"- {k}: {_format_last_commit(v)}")
-        else:
-            lines.append(f"- {k}: {v}")
+    for it in items:
+        if not isinstance(it, dict):
+            lines.append(f"- {it}")
+            continue
+        name = _repo_name(it)
+        bits = []
+        for key in ("language", "lang"):
+            if it.get(key):
+                bits.append(str(it[key]))
+        stars = it.get("stars", it.get("stargazers_count"))
+        if stars is not None:
+            bits.append(f"{stars} stars")
+        suffix = f" ({', '.join(bits)})" if bits else ""
+        lines.append(f"- {name}{suffix}")
     return "\n".join(lines)
+
+
+def _format_trending(groups: list) -> str:
+    if not groups:
+        return "No results."
+    lines = []
+    for g in groups:
+        if not isinstance(g, dict):
+            lines.append(f"- {g}")
+            continue
+        lines.append(f"## {g.get('title') or g.get('time_span') or ''}")
+        for r in g.get("repos", []):
+            lines.append(f"- {_repo_name(r)}" if isinstance(r, dict) else f"- {r}")
+        lines.append("")
+    return "\n".join(lines).strip()
+
+
+async def zread_find(
+    query: str, limit: int | None = None, lang: str | None = None
+) -> str:
+    """Search Zread for repositories matching a query.
+
+    Args:
+        query: Non-empty search query, e.g. a repository name or keyword.
+        limit: Optional maximum number of results to return.
+        lang: Optional wiki language (``zh`` or ``en``).
+
+    Returns:
+        Markdown list of matching repositories, or ``"No results."``.
+    """
+    require_nonempty(query, "query")
+    if limit is not None and limit < 1:
+        raise ValueError("limit must be at least 1")
+    lang_value = resolve_lang(lang)
+    client = ZreadClient(lang=lang_value, http=runtime.zread_http(lang_value))
+    items = await client.search_repos(query)
+    if limit is not None:
+        items = items[:limit]
+    return _format_repos(items)
+
+
+async def zread_top(weeks: int | None = None, lang: str | None = None) -> str:
+    """Show Zread's trending repositories.
+
+    Args:
+        weeks: Optional maximum number of week-groups to return.
+        lang: Optional wiki language (``zh`` or ``en``).
+
+    Returns:
+        Markdown list of trending repository groups.
+    """
+    if weeks is not None and weeks < 1:
+        raise ValueError("weeks must be at least 1")
+    lang_value = resolve_lang(lang)
+    client = ZreadClient(lang=lang_value, http=runtime.zread_http(lang_value))
+    groups = await client.trending()
+    if weeks is not None:
+        groups = groups[:weeks]
+    return _format_trending(groups)
+
+
+async def zread_rand(topic: str | None = None, lang: str | None = None) -> str:
+    """Get a random Zread repository recommendation, optionally by topic.
+
+    Args:
+        topic: Optional GitHub topic to filter by, e.g. ``"python"``.
+        lang: Optional wiki language (``zh`` or ``en``).
+
+    Returns:
+        Markdown list of recommended repositories.
+    """
+    lang_value = resolve_lang(lang)
+    client = ZreadClient(lang=lang_value, http=runtime.zread_http(lang_value))
+    data = await client.recommend(topic or "")
+    repos = data.get("repos", []) if isinstance(data, dict) else []
+    return _format_repos(repos)
+
+
+async def zread_cp(
+    repo: str,
+    output_dir: str | None = None,
+    concurrency: int = 5,
+    lang: str | None = None,
+) -> str:
+    """Export a repository's whole Zread wiki as Markdown files.
+
+    Writes one ``<slug>.md`` per page plus ``llms.txt``, ``README.md``, and
+    ``llms-full.txt``. ``output_dir`` may be absolute or relative to the MCP
+    server's current working directory; when omitted it defaults to
+    ``owner_repo``.
+
+    Args:
+        repo: Repository reference, e.g. ``owner/repo`` or a GitHub URL.
+        output_dir: Optional destination directory.
+        concurrency: Maximum number of pages to fetch in parallel.
+        lang: Optional wiki language (``zh`` or ``en``).
+
+    Returns:
+        A confirmation line ``Exported N pages to <dir>``.
+    """
+    if concurrency < 1:
+        raise ValueError("concurrency must be at least 1")
+    resolved = normalize_repo(repo)
+    lang_value = resolve_lang(lang)
+    client = ZreadClient(lang=lang_value, http=runtime.zread_http(lang_value))
+    _, pages = await runtime.cached(
+        ("zread", "outline", lang_value, resolved),
+        lambda: client.outline(resolved),
+    )
+
+    async def fetch_page(page):
+        markdown = await client.page(resolved, page.slug)
+        return f"{page.slug}.md", page.topic, markdown
+
+    entries = await fetch_pages(pages, fetch_page, concurrency)
+    full = "\n\n".join(f"# {title}\n\n{md}" for _fname, title, md in entries)
+    out = output_dir or resolved.replace("/", "_")
+    count = export_pages_named(out, resolved, entries, full)
+    return f"Exported {count} pages to {out}"
+
+
+async def zread_refresh(repo: str) -> str:
+    """Request a re-index (refresh) of a repository's wiki on zread.ai.
+
+    This changes upstream state: zread.ai re-indexes the repository.
+
+    Args:
+        repo: Repository reference, e.g. ``owner/repo`` or a GitHub URL.
+
+    Returns:
+        A confirmation line ``Refreshed <repo>.``.
+    """
+    resolved = normalize_repo(repo)
+    client = ZreadClient(lang=resolve_lang(None))
+    await client.refresh(resolved)
+    return f"Refreshed {resolved}."
+
+
+async def zread_submit(repo: str) -> str:
+    """Submit a repository for indexing on zread.ai.
+
+    Requires a Zread token (``ZREAD_TOKEN`` or ``~/.zread_token``). This
+    changes upstream state by queuing the repository for indexing.
+
+    Args:
+        repo: Repository reference, e.g. ``owner/repo`` or a GitHub URL.
+
+    Returns:
+        A confirmation line with current queue estimate when available.
+    """
+    resolved = normalize_repo(repo)
+    token = load_token()
+    if not token:
+        raise ValueError(
+            "ZREAD_TOKEN is not set; set it (or create ~/.zread_token) to "
+            "submit a repo for indexing"
+        )
+    lang_value = resolve_lang(None)
+    client = ZreadClient(
+        lang=lang_value, token=token, http=runtime.zread_http(lang_value)
+    )
+    await client.submit(resolved)
+    eta: dict = {}
+    try:
+        eta = await client.eta()
+    except Exception:
+        pass
+    message = f"Submitted {resolved} for indexing."
+    if isinstance(eta, dict):
+        backlog = eta.get("backlog")
+        estimate = eta.get("estimate_minutes")
+        if backlog is not None:
+            message += f" Queue: {backlog} ahead"
+            message += f" (~{estimate} min ETA)" if estimate is not None else "."
+    return message
 
 
 def register(mcp: FastMCP) -> None:
     """Attach the Zread tools to a FastMCP server."""
-    for fn in (zread_structure, zread_contents, zread_ask, zread_search, zread_stat):
+    for fn in (
+        zread_structure,
+        zread_contents,
+        zread_ask,
+        zread_search,
+        zread_stat,
+        zread_find,
+        zread_top,
+        zread_rand,
+        zread_cp,
+        zread_refresh,
+        zread_submit,
+    ):
         mcp.tool()(fn)

@@ -19,6 +19,10 @@ class FakeZreadClient:
     read_file_text = "file body"
     ask_text = "answer text"
     search_results: list = []
+    find_results: list = []
+    top_groups: list = []
+    rand_data: dict = {}
+    head = {"sha": "abcdef0123456789", "when": "2026-01-01T00:00:00Z"}
 
     def __init__(self, *args, **kwargs):
         type(self).instances.append(kwargs)
@@ -47,6 +51,34 @@ class FakeZreadClient:
         type(self).calls.append(("search_wiki", repo, query))
         return type(self).search_results
 
+    async def search_repos(self, query):
+        type(self).calls.append(("search_repos", query))
+        return type(self).find_results
+
+    async def trending(self):
+        type(self).calls.append(("trending",))
+        return type(self).top_groups
+
+    async def recommend(self, topic):
+        type(self).calls.append(("recommend", topic))
+        return type(self).rand_data
+
+    async def github_head(self, repo):
+        type(self).calls.append(("github_head", repo))
+        return type(self).head
+
+    async def refresh(self, repo):
+        type(self).calls.append(("refresh", repo))
+        return {"repo_id": "r1", "ok": True}
+
+    async def submit(self, repo):
+        type(self).calls.append(("submit", repo))
+        return {"ok": True}
+
+    async def eta(self):
+        type(self).calls.append(("eta",))
+        return {"backlog": 6, "estimate_minutes": 34}
+
 
 @pytest.fixture(autouse=True)
 def _structured(monkeypatch):
@@ -60,6 +92,12 @@ def _structured(monkeypatch):
     FakeZreadClient.read_file_text = "file body"
     FakeZreadClient.ask_text = "answer text"
     FakeZreadClient.search_results = []
+    FakeZreadClient.find_results = []
+    FakeZreadClient.top_groups = []
+    FakeZreadClient.rand_data = {}
+    FakeZreadClient.head = {
+        "sha": "abcdef0123456789", "when": "2026-01-01T00:00:00Z"
+    }
     monkeypatch.setattr(mod, "ZreadClient", FakeZreadClient)
     monkeypatch.setattr(mod, "load_token", lambda *a, **k: "tok")
 
@@ -208,7 +246,8 @@ def test_register_attaches_tools():
     names = {fn.__name__ for fn in mcp.tools}
     assert names == {
         "zread_structure", "zread_contents", "zread_ask",
-        "zread_search", "zread_stat",
+        "zread_search", "zread_stat", "zread_find", "zread_top", "zread_rand",
+        "zread_cp", "zread_refresh", "zread_submit",
     }
 
 
@@ -229,3 +268,97 @@ def test_stat_repo_info_is_cached_for_repeat_calls():
     run_async(zread_stat("o/r"))
     run_async(zread_stat("o/r"))
     assert FakeZreadClient.calls.count(("repo_info", "o/r")) == 1
+
+
+def test_find_formats_repos_and_limit():
+    from repowiki.mcp.tools.zread import zread_find
+
+    FakeZreadClient.find_results = [
+        {"repo_name": "facebook/react", "language": "JS", "stars": 10},
+        {"repo_name": "vuejs/vue"},
+    ]
+    out = run_async(zread_find("react", limit=1))
+    assert ("search_repos", "react") in FakeZreadClient.calls
+    assert "- facebook/react (JS, 10 stars)" in out
+    assert "vuejs/vue" not in out
+
+    with pytest.raises(ValueError, match="query"):
+        run_async(zread_find("   "))
+    with pytest.raises(ValueError, match="limit"):
+        run_async(zread_find("react", limit=0))
+
+
+def test_top_formats_groups_and_weeks():
+    from repowiki.mcp.tools.zread import zread_top
+
+    FakeZreadClient.top_groups = [
+        {"title": "This week", "repos": [{"repo_name": "o/r"}]},
+        {"title": "Last week", "repos": [{"repo_name": "x/y"}]},
+    ]
+    out = run_async(zread_top(weeks=1))
+    assert "## This week" in out
+    assert "- o/r" in out
+    assert "Last week" not in out
+
+    with pytest.raises(ValueError, match="weeks"):
+        run_async(zread_top(weeks=0))
+
+
+def test_rand_formats_recommended_repos():
+    from repowiki.mcp.tools.zread import zread_rand
+
+    FakeZreadClient.rand_data = {"repos": [{"full_name": "a/b", "lang": "Rust"}]}
+    out = run_async(zread_rand("rust"))
+    assert ("recommend", "rust") in FakeZreadClient.calls
+    assert "- a/b (Rust)" in out
+
+
+def test_stat_stale_appends_verdict():
+    from repowiki.mcp.tools.zread import zread_stat
+
+    FakeZreadClient.repo_info_data = {"last_commit": {"hash": "abcdef"}}
+    out = run_async(zread_stat("o/r", stale=True))
+    assert ("github_head", "o/r") in FakeZreadClient.calls
+    assert "up-to-date" in out
+
+
+def test_cp_writes_slug_files(tmp_path):
+    from repowiki.mcp.tools.zread import zread_cp
+
+    FakeZreadClient.outline_pages = [
+        Page("p0", "a", "A", order=0),
+        Page("p1", "b", "B", order=1),
+    ]
+    out = run_async(zread_cp("o/r", str(tmp_path)))
+    assert "Exported 2 pages to" in out
+    assert (tmp_path / "a.md").exists()
+    assert (tmp_path / "b.md").exists()
+    assert (tmp_path / "llms.txt").exists()
+    assert ("page", "o/r", "a") in FakeZreadClient.calls
+    assert ("page", "o/r", "b") in FakeZreadClient.calls
+
+    with pytest.raises(ValueError, match="concurrency"):
+        run_async(zread_cp("o/r", str(tmp_path), concurrency=0))
+
+
+def test_refresh_returns_line():
+    from repowiki.mcp.tools.zread import zread_refresh
+
+    out = run_async(zread_refresh("https://github.com/o/r"))
+    assert ("refresh", "o/r") in FakeZreadClient.calls
+    assert out == "Refreshed o/r."
+
+
+def test_submit_requires_token_and_reports_queue(monkeypatch):
+    from repowiki.mcp.tools import zread as mod
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mod, "load_token", lambda *a, **k: None)
+        with pytest.raises(ValueError, match="ZREAD_TOKEN"):
+            run_async(mod.zread_submit("o/r"))
+
+    out = run_async(mod.zread_submit("o/r"))
+    assert ("submit", "o/r") in FakeZreadClient.calls
+    assert "Submitted o/r for indexing." in out
+    assert "Queue: 6 ahead" in out
+    assert "34 min ETA" in out

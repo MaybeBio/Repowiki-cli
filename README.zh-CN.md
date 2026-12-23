@@ -620,8 +620,7 @@ claude mcp add -s user -t http deepwiki https://mcp.deepwiki.com/mcp
 ### 🧩 repowiki MCP 服务
 
 安装 `pyrepowiki-cli` 的同时也会提供本地 stdio MCP 服务 `repowiki-mcp`，
-通过 13 个只读工具暴露 DeepWiki、CodeWiki、Zread 的能力（`structure`、`contents`、
-`ask`、`stat`，以及 Zread 的 `search`）。添加到 Claude Code：
+通过 25 个工具暴露 DeepWiki、CodeWiki、Zread 的全部 CLI 服务命令（`structure`、`contents`、`ask`、`stat`、`cp` 导出、发现类工具，以及 `zread` 的 `refresh`/`submit`/`search` 和 `deepwiki` 的 `warm`/`list`/`status`/`get`）。添加到 Claude Code：
 
 ```bash
 claude mcp add repowiki -- repowiki-mcp

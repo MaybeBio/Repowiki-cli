@@ -68,23 +68,35 @@ corresponding environment variable.
 
 ## Tools
 
-13 read-only tools are exposed:
+25 tools are exposed (all `repowiki-cli` service commands):
 
 | Tool | Purpose | Needs Zread token |
 |------|---------|-------------------|
 | `deepwiki_structure` | DeepWiki page outline for a repository | No |
 | `deepwiki_contents` | Full DeepWiki contents, or a single page by title | No |
-| `deepwiki_ask` | Ask DeepWiki a question (optional `fast`/`deep`/`codemap`, context, extra repos, sources, timeout) | No |
-| `deepwiki_stat` | DeepWiki index metadata (commit, language, stars, topics, ...) | No |
+| `deepwiki_ask` | Ask DeepWiki a question (optional `fast`/`deep`/`codemap`, context, extra repos, sources, timeout, `query_id` continuation, reasoning/tool trace, `no_summary`) | No |
+| `deepwiki_stat` | DeepWiki index metadata (commit, language, stars, topics, ...); `stale=true` compares against GitHub HEAD | No |
+| `deepwiki_list` | Search DeepWiki's indexed public repositories | No |
+| `deepwiki_status` | Check a repository's indexing status on DeepWiki | No |
+| `deepwiki_get` | Retrieve a previous DeepWiki answer by `query_id` (optional `mermaid`) | No |
+| `deepwiki_warm` | Pre-warm a repository's documentation cache (changes upstream state) | No |
+| `deepwiki_cp` | Export the whole wiki as Markdown files plus `llms.txt` | No |
 | `codewiki_structure` | Google Code Wiki page outline | No |
 | `codewiki_contents` | Full Code Wiki contents, or a single page by title | No |
 | `codewiki_ask` | Ask Google Code Wiki a question | No |
-| `codewiki_stat` | Code Wiki index commit metadata | No |
+| `codewiki_stat` | Code Wiki index commit metadata; `stale=true` compares against GitHub HEAD | No |
+| `codewiki_cp` | Export the whole wiki as Markdown files plus `llms.txt` | No |
 | `zread_structure` | Zread page outline (order, title, slug) | No |
 | `zread_contents` | Read a Zread wiki page by slug, or a repository file by path/line range | No |
 | `zread_ask` | Ask Zread a question | **Yes** |
 | `zread_search` | Search a Zread wiki for a query | No |
-| `zread_stat` | Zread repository metadata | No |
+| `zread_stat` | Zread repository metadata; `stale=true` compares against GitHub HEAD | No |
+| `zread_find` | Search Zread for repositories (optional `limit`) | No |
+| `zread_top` | Zread trending repositories (optional `weeks`) | No |
+| `zread_rand` | Random Zread repository recommendation (optional `topic`) | No |
+| `zread_cp` | Export the whole wiki as Markdown files plus `llms.txt` | No |
+| `zread_refresh` | Request a re-index of a repository (changes upstream state) | No |
+| `zread_submit` | Submit a repository for indexing (changes upstream state) | **Yes** |
 
 ## Caching and connection reuse
 
@@ -99,13 +111,19 @@ The MCP server is long-lived, so it reuses work across tool calls:
 
 ## Compared with the CLI
 
-The MCP server intentionally exposes only the **read-only / question-answering**
-commands of `repowiki-cli`:
+All service commands are exposed as tools. The only CLI options not represented
+are presentation/interactive ones (`--json`, `--rich`, `--save`, `--stream`,
+`--human`, and the interactive REPL).
 
-- Included: `structure`, `contents`, `ask`, `stat`, `search` (Zread).
-- Not included: `cp`, `submit`, `refresh`, `warm`, and discovery/listing
-  commands (`list`, `status`, `get`, `find`, `top`, `rand`). Use the
-  `repowiki-cli` CLI directly for those.
+Notes on side-effecting tools:
+
+- `*_cp` tools write files to the MCP server's filesystem. Pass an explicit
+  `output_dir` when you care where files land (absolute, or relative to the
+  server's working directory); when omitted the directory defaults to
+  `owner_repo`.
+- `zread_refresh`, `zread_submit`, and `deepwiki_warm` change upstream state
+  (re-indexing, indexing queue, cache warm). `zread_submit` requires a Zread
+  token.
 
 ## Development
 

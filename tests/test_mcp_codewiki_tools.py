@@ -13,6 +13,7 @@ class FakeCodeWikiClient:
     calls: list = []
     wiki = None
     answer = "answer text"
+    head = {"sha": "abcdef0123", "when": "2026-01-01"}
 
     def __init__(self, *args, **kwargs):
         pass
@@ -24,6 +25,10 @@ class FakeCodeWikiClient:
     async def ask(self, repo, question):
         type(self).calls.append(("ask", repo, question))
         return type(self).answer
+
+    async def github_head(self, repo):
+        type(self).calls.append(("github_head", repo))
+        return type(self).head
 
 
 @pytest.fixture(autouse=True)
@@ -37,6 +42,7 @@ def _fake_client(monkeypatch):
         sections=[Section("Intro", 1, "# Intro\n\nhi")],
     )
     FakeCodeWikiClient.answer = "answer text"
+    FakeCodeWikiClient.head = {"sha": "abcdef0123", "when": "2026-01-01"}
     monkeypatch.setattr(mod, "CodeWikiClient", FakeCodeWikiClient)
 
 
@@ -132,4 +138,23 @@ def test_register_attaches_tools():
         "codewiki_contents",
         "codewiki_ask",
         "codewiki_stat",
+        "codewiki_cp",
     }
+
+
+def test_stat_stale_appends_verdict():
+    from repowiki.mcp.tools.codewiki import codewiki_stat
+
+    out = run_async(codewiki_stat("o/r", stale=True))
+    assert ("github_head", "o/r") in FakeCodeWikiClient.calls
+    assert "up-to-date" in out
+
+
+def test_cp_writes_markdown_files(tmp_path):
+    from repowiki.mcp.tools.codewiki import codewiki_cp
+
+    out = run_async(codewiki_cp("o/r", str(tmp_path)))
+    assert "Exported 1 pages to" in out
+    assert (tmp_path / "00-intro.md").exists()
+    assert (tmp_path / "llms.txt").exists()
+    assert (tmp_path / "llms-full.txt").exists()

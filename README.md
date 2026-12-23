@@ -659,8 +659,10 @@ API key. The full documentation index lives at
 ### 🧩 repowiki MCP server
 
 Installing `pyrepowiki-cli` also provides a local stdio MCP server,
-`repowiki-mcp`, exposing 13 read-only tools across DeepWiki, CodeWiki, and
-Zread (`structure`, `contents`, `ask`, `stat`, plus Zread `search`). Add it to
+`repowiki-mcp`, exposing 25 tools across DeepWiki, CodeWiki, and Zread — every
+CLI service command including `structure`, `contents`, `ask`, `stat`, `cp`
+exports, discovery tools, and `zread` `refresh`/`submit`/`search`, plus
+`deepwiki` `warm`/`list`/`status`/`get`. Add it to
 Claude Code:
 
 ```bash

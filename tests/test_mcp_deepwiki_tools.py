@@ -31,14 +31,22 @@ class FakeDeepWikiClient:
 class FakeDevinClient:
     calls: list = []
     ask_answer = Answer(body="plain text")
+    get_answer = Answer(body="old answer")
     index_entry = None
+    indexing_status = {"status": "success"}
+    list_result = {"indices": []}
+    head = {"sha": "abcdef1234567", "when": "2026-01-01T00:00:00Z"}
 
     def __init__(self, *args, **kwargs):
         pass
 
-    async def ask(self, repos, question, *, mode="fast", context="", timeout=120.0, **kwargs):
+    async def ask(
+        self, repos, question, *, mode="fast", query_id=None,
+        generate_summary=True, context="", timeout=120.0, **kwargs,
+    ):
         type(self).calls.append(
             {"repos": repos, "question": question, "mode": mode,
+             "query_id": query_id, "generate_summary": generate_summary,
              "context": context, "timeout": timeout}
         )
         return self.ask_answer
@@ -46,6 +54,26 @@ class FakeDevinClient:
     async def repo_index(self, repo):
         type(self).calls.append(("repo_index", repo))
         return self.index_entry
+
+    async def list_public_indexes(self, search):
+        type(self).calls.append(("list", search))
+        return self.list_result
+
+    async def public_repo_indexing_status(self, repo):
+        type(self).calls.append(("status", repo))
+        return self.indexing_status
+
+    async def get_query(self, query_id):
+        type(self).calls.append(("get", query_id))
+        return self.get_answer
+
+    async def github_head(self, repo):
+        type(self).calls.append(("github_head", repo))
+        return self.head
+
+    async def warm_public_repo(self, repo):
+        type(self).calls.append(("warm", repo))
+        return {"status": "OK"}
 
 
 @pytest.fixture(autouse=True)
@@ -55,7 +83,11 @@ def _structured(monkeypatch):
     FakeDeepWikiClient.calls = []
     FakeDevinClient.calls = []
     FakeDevinClient.ask_answer = Answer(body="plain text")
+    FakeDevinClient.get_answer = Answer(body="old answer")
     FakeDevinClient.index_entry = None
+    FakeDevinClient.indexing_status = {"status": "success"}
+    FakeDevinClient.list_result = {"indices": []}
+    FakeDevinClient.head = {"sha": "abcdef1234567", "when": "2026-01-01T00:00:00Z"}
     monkeypatch.setattr(mod, "DeepWikiClient", FakeDeepWikiClient)
     monkeypatch.setattr(mod, "DevinClient", FakeDevinClient)
 
@@ -252,6 +284,8 @@ def test_register_attaches_tools():
     assert names == {
         "deepwiki_structure", "deepwiki_contents",
         "deepwiki_ask", "deepwiki_stat",
+        "deepwiki_list", "deepwiki_status", "deepwiki_get",
+        "deepwiki_warm", "deepwiki_cp",
     }
 
 
@@ -263,3 +297,115 @@ def test_stat_repo_index_is_cached_for_repeat_calls():
     second = run_async(deepwiki_stat("o/r"))
     assert first == second
     assert FakeDevinClient.calls.count(("repo_index", "o/r")) == 1
+
+
+def test_list_formats_indexed_repos_and_validates():
+    from repowiki.mcp.tools.deepwiki import deepwiki_list
+
+    FakeDevinClient.list_result = {
+        "indices": [
+            {"repo_name": "o/r", "language": "Python", "stargazers_count": 5}
+        ]
+    }
+    out = run_async(deepwiki_list("react"))
+    assert ("list", "react") in FakeDevinClient.calls
+    assert "- o/r (Python, 5 stars)" in out
+
+    with pytest.raises(ValueError, match="search"):
+        run_async(deepwiki_list("   "))
+
+
+def test_status_returns_line():
+    from repowiki.mcp.tools.deepwiki import deepwiki_status
+
+    out = run_async(deepwiki_status("https://github.com/o/r"))
+    assert ("status", "o/r") in FakeDevinClient.calls
+    assert out == "o/r: success"
+
+
+def test_get_formats_answer_and_supports_mermaid():
+    import json
+
+    from repowiki.mcp.tools.deepwiki import deepwiki_get
+
+    out = run_async(deepwiki_get("q1"))
+    assert ("get", "q1") in FakeDevinClient.calls
+    assert out == "old answer"
+
+    FakeDevinClient.get_answer = Answer(
+        body=json.dumps(
+            {
+                "title": "Flow",
+                "traces": [{"id": 1, "title": "Startup", "path": "a.py"}],
+            }
+        )
+    )
+    mermaid_out = run_async(deepwiki_get("q2", mermaid=True))
+    assert "flowchart" in mermaid_out
+
+    with pytest.raises(ValueError, match="query_id"):
+        run_async(deepwiki_get("  "))
+
+
+def test_stat_stale_appends_verdict():
+    from repowiki.mcp.tools.deepwiki import deepwiki_stat
+
+    FakeDevinClient.index_entry = {"repo_name": "o/r", "id": "x/y/abcdef"}
+    out = run_async(deepwiki_stat("o/r", stale=True))
+    assert ("github_head", "o/r") in FakeDevinClient.calls
+    assert "up-to-date" in out
+
+
+def test_ask_query_id_and_trace_flags_route_to_devin():
+    from repowiki.shared.model import ToolCall
+
+    from repowiki.mcp.tools.deepwiki import deepwiki_ask
+
+    FakeDevinClient.ask_answer = Answer(
+        body="answer", reasoning="because", tool_calls=[ToolCall("search")]
+    )
+    out = run_async(
+        deepwiki_ask(
+            "o/r", "q?", query_id="q1", show_reasoning=True,
+            show_tools=True, no_summary=True,
+        )
+    )
+    call = FakeDevinClient.calls[-1]
+    assert call["query_id"] == "q1"
+    assert call["generate_summary"] is False
+    assert "## Reasoning" in out
+    assert "## Tool calls" in out
+
+
+def test_ask_mermaid_renders_codemap():
+    import json
+
+    from repowiki.mcp.tools.deepwiki import deepwiki_ask
+
+    FakeDevinClient.ask_answer = Answer(
+        body=json.dumps(
+            {"traces": [{"id": 1, "title": "Startup", "path": "a.py"}]}
+        )
+    )
+    out = run_async(deepwiki_ask("o/r", "q?", mode="codemap", mermaid=True))
+    assert "flowchart" in out
+
+
+def test_warm_formats_status():
+    from repowiki.mcp.tools.deepwiki import deepwiki_warm
+
+    out = run_async(deepwiki_warm("https://github.com/o/r"))
+    assert ("warm", "o/r") in FakeDevinClient.calls
+    assert out == "warmed o/r (OK)"
+
+
+def test_cp_writes_markdown_files(tmp_path):
+    from repowiki.mcp.tools.deepwiki import deepwiki_cp
+
+    out = run_async(deepwiki_cp("o/r", str(tmp_path)))
+    assert "Exported 2 pages to" in out
+    assert (tmp_path / "00-intro.md").exists()
+    assert (tmp_path / "01-api.md").exists()
+    assert (tmp_path / "llms.txt").exists()
+    assert (tmp_path / "README.md").exists()
+    assert (tmp_path / "llms-full.txt").exists()

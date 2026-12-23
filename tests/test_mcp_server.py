@@ -3,8 +3,13 @@ from repowiki.shared.async_ import run_async
 
 EXPECTED = {
     "deepwiki_structure", "deepwiki_contents", "deepwiki_ask", "deepwiki_stat",
+    "deepwiki_list", "deepwiki_status", "deepwiki_get",
     "zread_structure", "zread_contents", "zread_ask", "zread_search", "zread_stat",
+    "zread_find", "zread_top", "zread_rand",
+    "zread_cp", "zread_refresh", "zread_submit",
+    "deepwiki_warm", "deepwiki_cp",
     "codewiki_structure", "codewiki_contents", "codewiki_ask", "codewiki_stat",
+    "codewiki_cp",
 }
 
 def test_server_name_and_all_tools_registered():
