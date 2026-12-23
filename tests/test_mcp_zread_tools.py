@@ -138,9 +138,11 @@ def test_ask_validates_and_passes_model_and_token():
 
     out = run_async(zread_ask("o/r", "what?", model="m", lang="en"))
     assert out == "answer text"
-    assert FakeZreadClient.instances[-1] == {
-        "lang": "en", "model": "m", "token": "tok",
-    }
+    created = FakeZreadClient.instances[-1]
+    assert created["lang"] == "en"
+    assert created["model"] == "m"
+    assert created["token"] == "tok"
+    assert created["http"] is not None
     assert ("ask", "o/r", "what?") in FakeZreadClient.calls
 
 
@@ -181,6 +183,9 @@ def test_stat_formats_dict_and_empty():
     assert "- repo_id: r1" in out
     assert "- last_commit: {'hash': 'abc', 'when': 123}" in out
 
+    from repowiki.mcp.runtime import runtime
+
+    runtime.clear()  # simulate TTL expiry
     FakeZreadClient.repo_info_data = {}
     assert run_async(zread_stat("o/r")) == "No data."
 
@@ -205,3 +210,22 @@ def test_register_attaches_tools():
         "zread_structure", "zread_contents", "zread_ask",
         "zread_search", "zread_stat",
     }
+
+
+def test_structure_outline_is_cached_for_repeat_calls():
+    from repowiki.mcp.tools.zread import zread_structure
+
+    FakeZreadClient.outline_pages = [Page("p0", "a", "A", order=0)]
+    first = run_async(zread_structure("o/r"))
+    second = run_async(zread_structure("o/r"))
+    assert first == second
+    assert FakeZreadClient.calls.count(("outline", "o/r")) == 1
+
+
+def test_stat_repo_info_is_cached_for_repeat_calls():
+    from repowiki.mcp.tools.zread import zread_stat
+
+    FakeZreadClient.repo_info_data = {"repo_id": "r1"}
+    run_async(zread_stat("o/r"))
+    run_async(zread_stat("o/r"))
+    assert FakeZreadClient.calls.count(("repo_info", "o/r")) == 1

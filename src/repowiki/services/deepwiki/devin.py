@@ -186,8 +186,13 @@ def _connection_message(host: str, exc: httpx.TransportError) -> str:
 class DevinClient:
     """Client for the reverse-engineered api.devin.ai Q&A endpoints."""
 
-    def __init__(self, base_url: str | None = None) -> None:
+    def __init__(
+        self,
+        base_url: str | None = None,
+        http: httpx.AsyncClient | None = None,
+    ) -> None:
         self.base_url = base_url or os.environ.get("DEEPWIKI_API_URL", DEFAULT_API_URL)
+        self._shared_http = http
 
     async def _get_json(
         self,
@@ -196,7 +201,8 @@ class DevinClient:
         params: dict | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> dict:
-        ctx = nullcontext(client) if client is not None else httpx.AsyncClient(
+        shared = client if client is not None else self._shared_http
+        ctx = nullcontext(shared) if shared is not None else httpx.AsyncClient(
             base_url=self.base_url, timeout=30.0
         )
         try:
@@ -219,7 +225,8 @@ class DevinClient:
         json: dict | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> dict:
-        ctx = nullcontext(client) if client is not None else httpx.AsyncClient(
+        shared = client if client is not None else self._shared_http
+        ctx = nullcontext(shared) if shared is not None else httpx.AsyncClient(
             base_url=self.base_url, timeout=30.0
         )
         try:
@@ -263,7 +270,10 @@ class DevinClient:
             "attached_context": [],
             "generate_summary": generate_summary,
         }
-        async with httpx.AsyncClient(base_url=self.base_url, timeout=30.0) as client:
+        ctx = nullcontext(self._shared_http) if self._shared_http is not None else httpx.AsyncClient(
+            base_url=self.base_url, timeout=30.0
+        )
+        async with ctx as client:
             await self._post_json("/ada/query", json=payload, client=client)
             if on_chunk is not None:
                 events = await self._stream_chunks(

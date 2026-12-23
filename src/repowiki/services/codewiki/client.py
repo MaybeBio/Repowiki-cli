@@ -8,6 +8,7 @@ import os
 import re
 import ssl
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -120,9 +121,11 @@ class CodeWikiClient:
         self,
         transport: httpx.AsyncBaseTransport | None = None,
         retries: int = 5,
+        http: httpx.AsyncClient | None = None,
     ) -> None:
         self._transport = transport
         self._retries = retries
+        self._shared_http = http
 
     def _client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
@@ -132,15 +135,20 @@ class CodeWikiClient:
             transport=self._transport,
         )
 
+    def _http_ctx(self):
+        if self._shared_http is not None:
+            return nullcontext(self._shared_http)
+        return self._client()
+
     async def read_wiki(self, repo: str) -> Wiki:
-        async with self._client() as http:
+        async with self._http_ctx() as http:
             bs = await _load_bootstrap(http)
             inner = json.dumps([_github_url(repo)])
             payload = await self._call(http, bs, "VSX6ub", repo, inner)
             return parse_wiki(payload)
 
     async def ask(self, repo: str, question: str) -> str:
-        async with self._client() as http:
+        async with self._http_ctx() as http:
             bs = await _load_bootstrap(http)
             inner = json.dumps([[[question, "user"]], [None, _github_url(repo)]])
             payload = await self._call(http, bs, "EgIxfe", repo, inner)

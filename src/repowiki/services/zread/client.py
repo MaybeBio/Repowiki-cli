@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import ssl
+from contextlib import nullcontext
 from pathlib import Path
 
 import httpx
@@ -217,8 +218,10 @@ class ZreadClient:
         model: str | None = None,
         token: str | None = None,
         retries: int = 5,
+        http: httpx.AsyncClient | None = None,
     ) -> None:
         self._transport = transport
+        self._shared_http = http
         self._lang = lang
         self._model = model  # None → auto-detect from /chat/model
         self._token = token.strip() if token else None
@@ -250,11 +253,17 @@ class ZreadClient:
         params: dict | None = None,
         json_body: dict | None = None,
     ) -> httpx.Response:
-        async with self._http(timeout) as http:
+        ctx = (
+            nullcontext(self._shared_http)
+            if self._shared_http is not None
+            else self._http(timeout)
+        )
+        async with ctx as http:
             for attempt in range(1, self._retries + 1):
                 try:
                     resp = await http.request(
                         method, url, headers=headers, params=params, json=json_body,
+                        timeout=timeout,
                     )
                 except httpx.TransportError as exc:
                     message = f"Failed to connect to Zread: {exc}"
@@ -565,8 +574,15 @@ class ZreadClient:
             )
             retry_wait: float | None = None
             try:
-                async with self._http(timeout=120.0) as http:
-                    async with http.stream("POST", url, headers=headers, json=body) as resp:
+                ctx = (
+                    nullcontext(self._shared_http)
+                    if self._shared_http is not None
+                    else self._http(timeout=120.0)
+                )
+                async with ctx as http:
+                    async with http.stream(
+                        "POST", url, headers=headers, json=body, timeout=120.0
+                    ) as resp:
                         if resp.status_code == 429 and attempt < self._retries:
                             wait = backoff(attempt)
                             try:

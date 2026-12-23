@@ -13,6 +13,7 @@ from repowiki.shared.output import filter_page, format_answer
 from repowiki.shared.repo import normalize_repo
 
 from ..common import require_question, resolve_timeout
+from ..runtime import runtime
 
 _AskMode = Literal["fast", "deep", "codemap"]
 _VALID_MODES = get_args(_AskMode)
@@ -29,7 +30,9 @@ async def deepwiki_structure(repo: str) -> str:
         Use the listed page titles with ``deepwiki_contents(repo, page=...)``.
     """
     resolved = normalize_repo(repo)
-    return await DeepWikiClient().read_wiki_structure(resolved)
+    return await runtime.deepwiki_call(
+        DeepWikiClient, lambda client: client.read_wiki_structure(resolved)
+    )
 
 
 async def deepwiki_contents(repo: str, page: str | None = None) -> str:
@@ -44,7 +47,9 @@ async def deepwiki_contents(repo: str, page: str | None = None) -> str:
         Markdown wiki contents, filtered to ``page`` when given.
     """
     resolved = normalize_repo(repo)
-    text = await DeepWikiClient().read_wiki_contents(resolved)
+    text = await runtime.deepwiki_call(
+        DeepWikiClient, lambda client: client.read_wiki_contents(resolved)
+    )
     if page is not None and page.strip():
         return filter_page(text, page)
     return text
@@ -98,7 +103,7 @@ async def deepwiki_ask(
     if use_reverse:
         repos = [resolved, *[normalize_repo(r) for r in extra_repos or []]]
         resolved_mode = mode or "fast"
-        answer = await DevinClient().ask(
+        answer = await DevinClient(**runtime.devin_kwargs()).ask(
             repos,
             question,
             mode=resolved_mode,
@@ -110,7 +115,9 @@ async def deepwiki_ask(
             if rendered is not None:
                 answer.body = rendered
     else:
-        answer = await DeepWikiClient().ask_question(resolved, question)
+        answer = await runtime.deepwiki_call(
+            DeepWikiClient, lambda client: client.ask_question(resolved, question)
+        )
     return format_answer(answer, show_sources=sources)
 
 
@@ -125,7 +132,11 @@ async def deepwiki_stat(repo: str) -> str:
         entry has no reportable fields.
     """
     resolved = normalize_repo(repo)
-    entry = await DevinClient().repo_index(resolved)
+    client = DevinClient(**runtime.devin_kwargs())
+    entry = await runtime.cached(
+        ("devin", "index", resolved),
+        lambda: client.repo_index(resolved),
+    )
     if entry is None:
         raise LookupError(f"No DeepWiki index entry found for {resolved}.")
 

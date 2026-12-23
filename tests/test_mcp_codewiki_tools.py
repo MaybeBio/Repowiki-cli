@@ -66,13 +66,13 @@ def test_contents_page_and_full():
 
     FakeCodeWikiClient.calls = []
     full_out = run_async(codewiki_contents("o/r"))
-    assert FakeCodeWikiClient.calls == [("read_wiki", "o/r")]
+    assert FakeCodeWikiClient.calls == []  # served from the TTL cache
     assert "# o/r (commit abc)" in full_out
     assert "hi" in full_out
 
     FakeCodeWikiClient.calls = []
     blank_out = run_async(codewiki_contents("o/r", page="   "))
-    assert FakeCodeWikiClient.calls == [("read_wiki", "o/r")]
+    assert FakeCodeWikiClient.calls == []
     assert "hi" in blank_out
 
 
@@ -103,6 +103,9 @@ def test_stat_commit_and_empty_commit():
     assert FakeCodeWikiClient.calls == [("read_wiki", "o/r")]
     assert out == "- commit: abc"
 
+    from repowiki.mcp.runtime import runtime
+
+    runtime.clear()  # simulate TTL expiry
     FakeCodeWikiClient.wiki = Wiki(repo_slug="o/r", commit_sha="", sections=[])
     assert run_async(codewiki_stat("o/r")) == "No data."
 

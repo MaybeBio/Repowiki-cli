@@ -61,6 +61,7 @@ Add to `.vscode/mcp.json`:
 | `DEEPWIKI_API_URL` | URL of the DeepWiki reverse (Devin) API | `api.devin.ai` |
 | `DEEPWIKI_TIMEOUT` | Timeout in seconds for the DeepWiki advanced backend | `120` (fast/codemap) / `300` (deep) |
 | `SSL_CERT_FILE` | Custom CA bundle path if TLS verification fails | system trust store |
+| `REPOWIKI_MCP_CACHE_TTL` | Seconds to cache repo metadata/outlines inside the MCP process (`0` disables) | `300` |
 
 A tool argument (e.g. `lang`, `model`, `timeout`) takes precedence over the
 corresponding environment variable.
@@ -84,6 +85,17 @@ corresponding environment variable.
 | `zread_ask` | Ask Zread a question | **Yes** |
 | `zread_search` | Search a Zread wiki for a query | No |
 | `zread_stat` | Zread repository metadata | No |
+
+## Caching and connection reuse
+
+The MCP server is long-lived, so it reuses work across tool calls:
+
+- Shared `httpx` connection pools per service (Zread, the DeepWiki reverse API,
+  CodeWiki) and one persistent DeepWiki MCP session, instead of a new client
+  and TLS handshake per call.
+- A short TTL cache (default 300 s) for repository metadata, Zread outlines,
+  CodeWiki wikis, and DeepWiki index entries. Set `REPOWIKI_MCP_CACHE_TTL=0`
+  to disable it, or another number of seconds to tune it.
 
 ## Compared with the CLI
 

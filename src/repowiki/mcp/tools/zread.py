@@ -14,6 +14,7 @@ from repowiki.services.zread.client import (
 from repowiki.shared.repo import normalize_repo
 
 from ..common import require_nonempty, require_question, resolve_lang, resolve_model
+from ..runtime import runtime
 
 
 def _format_last_commit(value: object) -> str:
@@ -36,8 +37,12 @@ async def zread_structure(repo: str, lang: str | None = None) -> str:
         Use the slugs with ``zread_contents(repo, slug=...)``.
     """
     resolved = normalize_repo(repo)
-    client = ZreadClient(lang=resolve_lang(lang))
-    _, pages = await client.outline(resolved)
+    lang_value = resolve_lang(lang)
+    client = ZreadClient(lang=lang_value, http=runtime.zread_http(lang_value))
+    _, pages = await runtime.cached(
+        ("zread", "outline", lang_value, resolved),
+        lambda: client.outline(resolved),
+    )
     lines = []
     for p in pages:
         title = "/".join(x for x in (p.section, p.group, p.topic) if x) or p.slug
@@ -75,9 +80,13 @@ async def zread_contents(
     if slug and file:
         raise ValueError("provide either slug or file, not both")
     resolved = normalize_repo(repo)
-    client = ZreadClient(lang=resolve_lang(lang))
+    lang_value = resolve_lang(lang)
+    client = ZreadClient(lang=lang_value, http=runtime.zread_http(lang_value))
     if file:
-        info = await client.repo_info(resolved)
+        info = await runtime.cached(
+            ("zread", "info", lang_value, resolved),
+            lambda: client.repo_info(resolved),
+        )
         repo_id = str(info.get("repo_id") or "")
         if not repo_id:
             raise ZreadNotFoundError(f"no repo_id for {resolved}")
@@ -106,10 +115,12 @@ async def zread_ask(
     """
     require_question(question)
     resolved = normalize_repo(repo)
+    lang_value = resolve_lang(lang)
     client = ZreadClient(
-        lang=resolve_lang(lang),
+        lang=lang_value,
         model=resolve_model(model),
         token=load_token(),
+        http=runtime.zread_http(lang_value),
     )
     return await client.ask(resolved, question)
 
@@ -152,7 +163,8 @@ async def zread_search(repo: str, query: str, lang: str | None = None) -> str:
     """
     require_nonempty(query, "query")
     resolved = normalize_repo(repo)
-    client = ZreadClient(lang=resolve_lang(lang))
+    lang_value = resolve_lang(lang)
+    client = ZreadClient(lang=lang_value, http=runtime.zread_http(lang_value))
     results = await client.search_wiki(resolved, query)
     return _format_search(results)
 
@@ -168,8 +180,12 @@ async def zread_stat(repo: str, lang: str | None = None) -> str:
         Markdown bullet list of metadata fields, or ``"No data."`` when empty.
     """
     resolved = normalize_repo(repo)
-    client = ZreadClient(lang=resolve_lang(lang))
-    data = await client.repo_info(resolved)
+    lang_value = resolve_lang(lang)
+    client = ZreadClient(lang=lang_value, http=runtime.zread_http(lang_value))
+    data = await runtime.cached(
+        ("zread", "info", lang_value, resolved),
+        lambda: client.repo_info(resolved),
+    )
     if not data:
         return "No data."
     lines = []

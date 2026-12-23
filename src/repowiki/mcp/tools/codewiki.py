@@ -13,6 +13,15 @@ from repowiki.services.codewiki.wiki import (
 from repowiki.shared.repo import normalize_repo
 
 from ..common import require_question
+from ..runtime import runtime
+
+
+async def _read_wiki(resolved: str):
+    client = CodeWikiClient(http=runtime.codewiki_http())
+    return await runtime.cached(
+        ("codewiki", "wiki", resolved),
+        lambda: client.read_wiki(resolved),
+    )
 
 
 async def codewiki_structure(repo: str) -> str:
@@ -26,7 +35,7 @@ async def codewiki_structure(repo: str) -> str:
         Use the listed page titles with ``codewiki_contents(repo, page=...)``.
     """
     resolved = normalize_repo(repo)
-    wiki = await CodeWikiClient().read_wiki(resolved)
+    wiki = await _read_wiki(resolved)
     return render_structure(wiki)
 
 
@@ -45,7 +54,7 @@ async def codewiki_contents(repo: str, page: str | None = None) -> str:
         ValueError: If ``page`` does not match any wiki page title.
     """
     resolved = normalize_repo(repo)
-    wiki = await CodeWikiClient().read_wiki(resolved)
+    wiki = await _read_wiki(resolved)
     if page is not None and page.strip():
         return render_page(wiki, page)
     return render_markdown(wiki)
@@ -63,7 +72,7 @@ async def codewiki_ask(repo: str, question: str) -> str:
     """
     require_question(question)
     resolved = normalize_repo(repo)
-    return await CodeWikiClient().ask(resolved, question)
+    return await CodeWikiClient(http=runtime.codewiki_http()).ask(resolved, question)
 
 
 async def codewiki_stat(repo: str) -> str:
@@ -77,7 +86,7 @@ async def codewiki_stat(repo: str) -> str:
         commit information.
     """
     resolved = normalize_repo(repo)
-    wiki = await CodeWikiClient().read_wiki(resolved)
+    wiki = await _read_wiki(resolved)
     if wiki.commit_sha:
         return f"- commit: {wiki.commit_sha}"
     return "No data."

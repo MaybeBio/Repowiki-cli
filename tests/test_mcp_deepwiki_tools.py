@@ -253,3 +253,13 @@ def test_register_attaches_tools():
         "deepwiki_structure", "deepwiki_contents",
         "deepwiki_ask", "deepwiki_stat",
     }
+
+
+def test_stat_repo_index_is_cached_for_repeat_calls():
+    from repowiki.mcp.tools.deepwiki import deepwiki_stat
+
+    FakeDevinClient.index_entry = {"repo_name": "o/r", "id": "x/y/abc"}
+    first = run_async(deepwiki_stat("o/r"))
+    second = run_async(deepwiki_stat("o/r"))
+    assert first == second
+    assert FakeDevinClient.calls.count(("repo_index", "o/r")) == 1
