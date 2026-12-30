@@ -7,7 +7,6 @@ Set ``REPOWIKI_MCP_CACHE_TTL=0`` to disable caching.
 
 from __future__ import annotations
 
-import asyncio
 import os
 import time
 from typing import Any, Awaitable, Callable, Hashable
@@ -41,8 +40,6 @@ class Runtime:
         self._clock = clock
         self._cache: dict[Hashable, tuple[float, Any]] = {}
         self._http: dict[Hashable, httpx.AsyncClient] = {}
-        self._deepwiki: Any = None
-        self._deepwiki_lock = asyncio.Lock()
 
     @property
     def ttl(self) -> float:
@@ -51,7 +48,6 @@ class Runtime:
     def clear(self) -> None:
         """Drop cached values and shared state (used by tests)."""
         self._cache.clear()
-        self._deepwiki = None
         self._http.clear()
 
     async def cached(
@@ -103,41 +99,30 @@ class Runtime:
             ("codewiki",), timeout=30.0, headers={"User-Agent": USER_AGENT}
         )
 
-    async def deepwiki_client(self, factory: Callable[[], Any]) -> Any:
-        """Return a shared, opened ``DeepWikiClient`` (persistent MCP session)."""
-        if self._deepwiki is not None:
-            return self._deepwiki
-        async with self._deepwiki_lock:
-            if self._deepwiki is None:
-                client = factory()
-                opener = getattr(client, "open", None)
-                if opener is not None:
-                    await opener()
-                self._deepwiki = client
-        return self._deepwiki
-
-    async def drop_deepwiki(self) -> None:
-        client, self._deepwiki = self._deepwiki, None
-        closer = getattr(client, "close", None)
-        if closer is not None:
-            try:
-                await closer()
-            except Exception:
-                pass
-
     async def deepwiki_call(
         self, factory: Callable[[], Any], call: Callable[[Any], Awaitable[Any]]
     ) -> Any:
-        """Run ``call`` against the shared DeepWiki client, reconnecting if it fails."""
-        client = await self.deepwiki_client(factory)
+        """Run ``call`` against a fresh DeepWiki client opened in this task.
+
+        The DeepWiki MCP session owns an anyio cancel scope, which must be
+        opened and closed in the same task; MCP request handlers run in
+        different tasks, so the session cannot be shared across calls.
+        """
+        client = factory()
+        opener = getattr(client, "open", None)
+        if opener is not None:
+            await opener()
         try:
             return await call(client)
-        except Exception:
-            await self.drop_deepwiki()
-            raise
+        finally:
+            closer = getattr(client, "close", None)
+            if closer is not None:
+                try:
+                    await closer()
+                except Exception:
+                    pass
 
     async def aclose(self) -> None:
-        await self.drop_deepwiki()
         clients = list(self._http.values())
         self._http.clear()
         for client in clients:

@@ -39,15 +39,15 @@ python scripts/smoke.py
 | 发起问答 | `POST /ada/query`，body 里 `engine_id` |
 | 取结果 | 轮询 `GET /ada/query/{query_id}`，或流式 `wss://…/ada/ws/query/{query_id}` |
 | 索引管理 | `GET /ada/list_public_indexes`、`/ada/public_repo_indexing_status`、`POST /ada/warm_public_repo` |
-| 引擎映射 | `ENGINE_MAP` = `{"fast": "multihop_mcp", "deep": "omni", "codemap": "codemap"}` |
+| 引擎映射 | `ENGINE_MAP` = `{"fast": "omni", "deep": "omni", "codemap": "codemap"}` |
 
 ### 失效症状与修法
 
 - **症状**：`deepwiki ask --mode fast/deep` 返回 `HTTP 422`，body 形如
-  `Invalid engine_id 'xxx'. Must be one of: codemap, multihop, multihop_mcp, omni`。
+  `Invalid engine_id 'xxx'. Must be one of: codemap, multihop, omni`（2026-12 起 `multihop_mcp` 已下线）。
 - **含义**：上游把引擎 id 换名/下线了。
 - **修**：按 422 里列的合法 id 更新 `devin.py` 的 `ENGINE_MAP`。
-  - 注意：`multihop` 虽在枚举里，但实际返回 `400 Invalid engine_id`，是死值，别用。
+  - 注意：`multihop` 虽在枚举里，但实际返回 `400 Invalid engine_id`，是死值，别用；`fast` 与 `deep` 都用 `omni`。
 - **验证**：`python scripts/smoke.py --skip mcp --skip zread --skip codemap`（跑 fast+deep）。
 
 ### 事件类型（解析时要注意）

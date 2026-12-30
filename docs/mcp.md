@@ -103,8 +103,9 @@ corresponding environment variable.
 The MCP server is long-lived, so it reuses work across tool calls:
 
 - Shared `httpx` connection pools per service (Zread, the DeepWiki reverse API,
-  CodeWiki) and one persistent DeepWiki MCP session, instead of a new client
-  and TLS handshake per call.
+  CodeWiki), instead of a new client and TLS handshake per call. The official
+  DeepWiki MCP backend opens one session per call (its session is bound to the
+  task that opened it).
 - A short TTL cache (default 300 s) for repository metadata, Zread outlines,
   CodeWiki wikis, and DeepWiki index entries. Set `REPOWIKI_MCP_CACHE_TTL=0`
   to disable it, or another number of seconds to tune it.

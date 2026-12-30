@@ -149,17 +149,26 @@ def parse_response(query: dict, query_id: str | None) -> Answer:
 
 DEFAULT_API_URL = "https://api.devin.ai"
 
-ENGINE_MAP = {"fast": "multihop_mcp", "deep": "omni", "codemap": "codemap"}
+ENGINE_MAP = {"fast": "omni", "deep": "omni", "codemap": "codemap"}
 
 
 def _http_detail(exc: httpx.HTTPStatusError) -> str:
     """Surface FastAPI's ``{"detail": ...}`` body so the CLI can classify it."""
     try:
-        detail = exc.response.json().get("detail")
+        data = exc.response.json()
     except Exception:
         return ""
+    detail = data.get("detail") if isinstance(data, dict) else None
     if isinstance(detail, str) and detail:
         return f": {detail}"
+    if isinstance(detail, list):
+        messages = [
+            str(item.get("msg"))
+            for item in detail
+            if isinstance(item, dict) and item.get("msg")
+        ]
+        if messages:
+            return ": " + "; ".join(messages)
     return ""
 
 

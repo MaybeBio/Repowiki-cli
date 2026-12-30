@@ -73,7 +73,7 @@ def test_service_http_helpers_share_clients():
     run_async(rt.aclose())
 
 
-def test_deepwiki_call_reuses_session_and_reconnects_on_error():
+def test_deepwiki_call_opens_and_closes_per_call_in_its_own_task():
     rt = Runtime()
 
     class FakeClient:
@@ -96,19 +96,21 @@ def test_deepwiki_call_reuses_session_and_reconnects_on_error():
                 raise RuntimeError("boom")
             return "ok"
 
+    async def one():
+        return await rt.deepwiki_call(FakeClient, lambda c: c.call())
+
     async def go():
-        assert await rt.deepwiki_call(FakeClient, lambda c: c.call()) == "ok"
-        assert await rt.deepwiki_call(FakeClient, lambda c: c.call()) == "ok"
-        assert len(FakeClient.instances) == 1
-        assert FakeClient.instances[0].opened == 1
+        assert await asyncio.create_task(one()) == "ok"
+        assert await asyncio.create_task(one()) == "ok"
+        assert len(FakeClient.instances) == 2
+        for client in FakeClient.instances:
+            assert client.opened == 1
+            assert client.closed == 1
 
         FakeClient.fail = True
         with pytest.raises(RuntimeError):
-            await rt.deepwiki_call(FakeClient, lambda c: c.call())
-        assert FakeClient.instances[0].closed == 1
-        FakeClient.fail = False
-        assert await rt.deepwiki_call(FakeClient, lambda c: c.call()) == "ok"
-        assert len(FakeClient.instances) == 2
+            await asyncio.create_task(one())
+        assert FakeClient.instances[-1].closed == 1
 
     run_async(go())
 

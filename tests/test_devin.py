@@ -595,3 +595,18 @@ async def test_devin_ask_stream_os_error_maps_to_connection_error(monkeypatch):
     monkeypatch.setattr(devin_mod.websockets, "connect", refused_connect)
     with pytest.raises(ConnectionError, match="WebSocket"):
         await devin_mod.DevinClient().ask(["a/b"], "q?", on_chunk=lambda c: None)
+
+
+def test_http_detail_parses_fastapi_validation_list():
+    request = httpx.Request("POST", "https://api.devin.ai/ada/query")
+    response = httpx.Response(
+        422,
+        json={"detail": [{"msg": "Value error, Invalid engine_id 'x'"}]},
+        request=request,
+    )
+    exc = httpx.HTTPStatusError("422", request=request, response=response)
+    assert "Invalid engine_id" in devin_mod._http_detail(exc)
+
+
+def test_engine_map_uses_available_engines():
+    assert devin_mod.ENGINE_MAP == {"fast": "omni", "deep": "omni", "codemap": "codemap"}
