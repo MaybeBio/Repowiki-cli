@@ -7,6 +7,8 @@ of three near-identical copies.
 
 from __future__ import annotations
 
+import os
+
 import httpx
 
 
@@ -25,9 +27,14 @@ async def fetch_github_head(client: httpx.AsyncClient, owner: str, name: str) ->
     ``client`` must be created with ``follow_redirects=True`` so renamed repos
     (which 301 to a numeric id) still resolve.
     """
+    headers = {"Accept": "application/vnd.github+json"}
+    token = (os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     try:
         resp = await client.get(
-            f"https://api.github.com/repos/{owner}/{name}/commits/HEAD"
+            f"https://api.github.com/repos/{owner}/{name}/commits/HEAD",
+            headers=headers,
         )
         resp.raise_for_status()
     except httpx.HTTPStatusError as exc:

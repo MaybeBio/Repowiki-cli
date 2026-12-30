@@ -18,6 +18,8 @@ from repowiki.shared.repo import normalize_repo
 from ..common import require_nonempty, require_question, resolve_lang, resolve_model
 from ..runtime import runtime
 
+_FRONTMATTER_RE = re.compile(r"^\s*---\s*(?:\n.*?\n---\s*|\b.*?---\s*)", re.S)
+
 
 def _format_last_commit(value: object) -> str:
     if not isinstance(value, dict):
@@ -144,6 +146,7 @@ def _format_search(results: list) -> str:
             else:
                 text = m
             text = re.sub(r"<[^>]+>", "", str(text))
+            text = _FRONTMATTER_RE.sub("", text)
             text = re.sub(r"\s+", " ", text).strip()
             if text:
                 lines.append(f"- {text}")
@@ -207,14 +210,18 @@ async def zread_stat(
         zread_sha = (
             last_commit.get("hash") if isinstance(last_commit, dict) else None
         )
-        head = await client.github_head(resolved)
-        text += "\n\n" + format_stale(
-            {
-                "wiki_sha": zread_sha or "",
-                "github_sha": head.get("sha") or "",
-                "github_when": head.get("when") or "",
-            }
-        )
+        try:
+            head = await client.github_head(resolved)
+        except Exception as exc:
+            text += "\n\n" + f"{format_stale({'wiki_sha': zread_sha or ''})} ({exc})"
+        else:
+            text += "\n\n" + format_stale(
+                {
+                    "wiki_sha": zread_sha or "",
+                    "github_sha": head.get("sha") or "",
+                    "github_when": head.get("when") or "",
+                }
+            )
     return text
 
 

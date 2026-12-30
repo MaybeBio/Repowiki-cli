@@ -362,3 +362,43 @@ def test_submit_requires_token_and_reports_queue(monkeypatch):
     assert "Submitted o/r for indexing." in out
     assert "Queue: 6 ahead" in out
     assert "34 min ETA" in out
+
+
+def test_search_strips_frontmatter_from_snippets():
+    from repowiki.mcp.tools.zread import zread_search
+
+    FakeZreadClient.search_results = [
+        {
+            "title": "Doc",
+            "slug": "doc",
+            "matches": [
+                {
+                    "highlight": "---\nslug: doc\nblog_type: normal\n---\n\nReal snippet"
+                }
+            ],
+        }
+    ]
+    out = run_async(zread_search("o/r", "real"))
+    assert "- Real snippet" in out
+    assert "blog_type" not in out
+
+
+def test_stat_stale_falls_back_when_github_fails():
+    from repowiki.mcp.tools.zread import zread_stat
+
+    class _Failing(FakeZreadClient):
+        async def github_head(self, repo):
+            raise RuntimeError("GitHub API returned HTTP 403")
+
+    from repowiki.mcp.tools import zread as mod
+
+    orig = mod.ZreadClient
+    mod.ZreadClient = _Failing
+    try:
+        FakeZreadClient.repo_info_data = {"last_commit": {"hash": "abcdef"}}
+        out = run_async(zread_stat("o/r", stale=True))
+    finally:
+        mod.ZreadClient = orig
+    assert "- last_commit:" in out
+    assert "Could not fetch GitHub HEAD" in out
+    assert "403" in out

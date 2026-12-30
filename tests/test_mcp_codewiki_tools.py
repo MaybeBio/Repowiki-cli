@@ -158,3 +158,46 @@ def test_cp_writes_markdown_files(tmp_path):
     assert (tmp_path / "00-intro.md").exists()
     assert (tmp_path / "llms.txt").exists()
     assert (tmp_path / "llms-full.txt").exists()
+
+
+def test_stat_stale_falls_back_when_github_fails():
+    from repowiki.mcp.tools.codewiki import codewiki_stat
+
+    class _Failing(FakeCodeWikiClient):
+        async def github_head(self, repo):
+            raise RuntimeError("GitHub API returned HTTP 403")
+
+    from repowiki.mcp.tools import codewiki as mod
+
+    orig = mod.CodeWikiClient
+    mod.CodeWikiClient = _Failing
+    try:
+        out = run_async(codewiki_stat("o/r", stale=True))
+    finally:
+        mod.CodeWikiClient = orig
+    assert "- commit: abc" in out
+    assert "Could not fetch GitHub HEAD" in out
+    assert "403" in out
+
+
+def test_contents_max_chars_and_code_wiki_timeout(monkeypatch):
+    from repowiki.mcp.tools import codewiki as mod
+
+    out = run_async(mod.codewiki_contents("o/r", max_chars=12))
+    assert "truncated: showing 12 of" in out
+
+    with pytest.raises(ValueError, match="max_chars"):
+        run_async(mod.codewiki_contents("o/r", max_chars=-1))
+
+    class _SlowClient(FakeCodeWikiClient):
+        async def read_wiki(self, repo):
+            await asyncio.sleep(1)
+            return type(self).wiki
+
+    monkeypatch.setattr(mod, "CodeWikiClient", _SlowClient)
+    monkeypatch.setenv("REPOWIKI_MCP_CODEWIKI_TIMEOUT", "0.05")
+    from repowiki.mcp.runtime import runtime
+
+    runtime.clear()
+    with pytest.raises(TimeoutError, match="timed out after 0.05s"):
+        run_async(mod.codewiki_structure("o/r"))

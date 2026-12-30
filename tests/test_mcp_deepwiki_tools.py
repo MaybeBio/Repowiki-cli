@@ -409,3 +409,60 @@ def test_cp_writes_markdown_files(tmp_path):
     assert (tmp_path / "llms.txt").exists()
     assert (tmp_path / "README.md").exists()
     assert (tmp_path / "llms-full.txt").exists()
+
+
+def test_contents_accepts_numbered_titles_from_structure():
+    from repowiki.mcp.tools.deepwiki import deepwiki_contents
+
+    out = run_async(deepwiki_contents("o/r", page="1. Intro"))
+    assert "intro body" in out
+    assert "api body" not in out
+
+
+def test_stat_stale_falls_back_when_github_fails():
+    from repowiki.mcp.tools.deepwiki import deepwiki_stat
+
+    class _Failing(FakeDevinClient):
+        async def github_head(self, repo):
+            raise RuntimeError("GitHub API returned HTTP 403")
+
+    from repowiki.mcp.tools import deepwiki as mod
+
+    orig = mod.DevinClient
+    mod.DevinClient = _Failing
+    try:
+        FakeDevinClient.index_entry = {"repo_name": "o/r", "id": "x/y/abcdef"}
+        out = run_async(deepwiki_stat("o/r", stale=True))
+    finally:
+        mod.DevinClient = orig
+    assert "- repo: o/r" in out
+    assert "Could not fetch GitHub HEAD" in out
+    assert "403" in out
+
+
+def test_ask_appends_query_id_for_reverse_and_search_link():
+    from repowiki.mcp.tools.deepwiki import deepwiki_ask
+
+    FakeDevinClient.ask_answer = Answer(body="answer", query_id="qid-123")
+    out = run_async(deepwiki_ask("o/r", "q?", mode="fast"))
+    assert out.endswith("query_id: qid-123")
+
+    out2 = run_async(deepwiki_ask("o/r", "q?", mode="fast", include_query_id=False))
+    assert "query_id:" not in out2
+
+    FakeDeepWikiClient.ask_answer = Answer(
+        body="ans\n\nView this search on DeepWiki: https://deepwiki.com/search/9fcdb760-f983-49a3-98bc-8333fb3b56de"
+    )
+    out3 = run_async(deepwiki_ask("o/r", "q?"))
+    assert "query_id: 9fcdb760-f983-49a3-98bc-8333fb3b56de" in out3
+
+
+def test_contents_max_chars_truncates_and_validates():
+    from repowiki.mcp.tools.deepwiki import deepwiki_contents
+
+    out = run_async(deepwiki_contents("o/r", max_chars=10))
+    assert out.startswith("# Page: In")
+    assert "truncated: showing 10 of 45 chars" in out
+
+    with pytest.raises(ValueError, match="max_chars"):
+        run_async(deepwiki_contents("o/r", max_chars=0))

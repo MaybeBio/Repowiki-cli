@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Literal, get_args
 
 from mcp.server.fastmcp import FastMCP
@@ -26,6 +27,18 @@ from ..runtime import runtime
 
 _AskMode = Literal["fast", "deep", "codemap"]
 _VALID_MODES = get_args(_AskMode)
+_PAGE_NUMBER_RE = re.compile(r"^\s*(?:-\s*)?\d+(?:\.\d+)*\.?\s+")
+_SEARCH_ID_RE = re.compile(r"deepwiki\.com/search/([0-9a-fA-F-]{36})")
+
+
+def _truncate(text: str, max_chars: int | None) -> str:
+    if max_chars is None:
+        return text
+    if max_chars <= 0:
+        raise ValueError("max_chars must be positive")
+    if len(text) <= max_chars:
+        return text
+    return f"{text[:max_chars]}\n\n... [truncated: showing {max_chars} of {len(text)} chars]"
 
 
 async def deepwiki_structure(repo: str) -> str:
@@ -44,13 +57,18 @@ async def deepwiki_structure(repo: str) -> str:
     )
 
 
-async def deepwiki_contents(repo: str, page: str | None = None) -> str:
+async def deepwiki_contents(
+    repo: str, page: str | None = None, max_chars: int | None = None
+) -> str:
     """Return the full DeepWiki wiki contents for a repository, optionally one page.
 
     Args:
         repo: Repository reference, e.g. ``owner/repo`` or a GitHub URL.
         page: Optional page title (from ``deepwiki_structure`` or a ``# Page:``
-            delimiter) to filter to. When omitted, all pages are returned.
+            delimiter) to filter to. Section-number prefixes such as ``1.2``
+            are accepted. When omitted, all pages are returned.
+        max_chars: Optional cap on returned characters; longer output is
+            truncated with a note. Prefer ``page`` to fetch one page instead.
 
     Returns:
         Markdown wiki contents, filtered to ``page`` when given.
@@ -60,8 +78,17 @@ async def deepwiki_contents(repo: str, page: str | None = None) -> str:
         DeepWikiClient, lambda client: client.read_wiki_contents(resolved)
     )
     if page is not None and page.strip():
-        return filter_page(text, page)
-    return text
+        try:
+            text = filter_page(text, page)
+        except ValueError:
+            # ``deepwiki_structure`` titles are prefixed with section numbers
+            # (e.g. "1.2 Feature Flags"), while ``# Page:`` titles omit them.
+            stripped = _PAGE_NUMBER_RE.sub("", page, count=1).strip()
+            if stripped and stripped != page.strip():
+                text = filter_page(text, stripped)
+            else:
+                raise
+    return _truncate(text, max_chars)
 
 
 async def deepwiki_ask(
@@ -77,13 +104,17 @@ async def deepwiki_ask(
     show_tools: bool = False,
     no_summary: bool = False,
     mermaid: bool = False,
+    include_query_id: bool = True,
 ) -> str:
     """Ask DeepWiki a question about a repository.
 
     By default this uses the public DeepWiki MCP backend, which needs no
     token. Passing any of ``mode``, ``context``, ``extra_repos``, ``sources``,
-    or ``timeout`` routes the question through the reverse engine instead,
-    where ``mode`` selects ``"fast"``, ``"deep"``, or ``"codemap"``.
+    ``timeout``, ``query_id``, ``show_reasoning``, ``show_tools``, or
+    ``no_summary`` routes the question through the reverse engine instead,
+    where ``mode`` selects ``"fast"``, ``"deep"``, or ``"codemap"``. The
+    search id in the returned ``deepwiki.com/search/<id>`` link can be passed
+    to ``deepwiki_get`` (and as ``query_id`` for follow-up questions).
 
     Args:
         repo: Repository reference, e.g. ``owner/repo`` or a GitHub URL.
@@ -99,6 +130,8 @@ async def deepwiki_ask(
         show_tools: Include the agent's tool-call trace (advanced backend).
         no_summary: Skip summary generation (advanced backend).
         mermaid: Render a codemap answer as a Mermaid diagram when available.
+        include_query_id: Append the query id (when known) so the answer can be
+            retrieved later with ``deepwiki_get`` or continued via ``query_id``.
 
     Returns:
         Markdown answer, a Mermaid diagram when requested and available, or
@@ -148,16 +181,23 @@ async def deepwiki_ask(
         answer = await runtime.deepwiki_call(
             DeepWikiClient, lambda client: client.ask_question(resolved, question)
         )
+        if not answer.query_id:
+            match = _SEARCH_ID_RE.search(answer.body)
+            if match:
+                answer.query_id = match.group(1)
     if mermaid:
         diagram = codemap_to_mermaid(answer.body)
         if diagram is not None:
             return diagram
-    return format_answer(
+    text = format_answer(
         answer,
         show_sources=sources,
         show_reasoning=show_reasoning,
         show_tools=show_tools,
     )
+    if include_query_id and answer.query_id:
+        text += f"\n\n---\nquery_id: {answer.query_id}"
+    return text
 
 
 def _short_sha(entry_id: str) -> str:
@@ -210,15 +250,22 @@ async def deepwiki_stat(repo: str, stale: bool = False) -> str:
         lines.append(f"- description: {description}")
     text = "\n".join(lines) if lines else "No data."
     if stale:
-        head = await client.github_head(resolved)
-        text += "\n\n" + format_stale(
-            {
-                "wiki_sha": _short_sha(entry.get("id") or ""),
-                "github_sha": head.get("sha") or "",
-                "github_when": head.get("when") or "",
-            }
-        )
+        text += "\n\n" + await _stale_verdict(client, resolved, _short_sha(entry.get("id") or ""))
     return text
+
+
+async def _stale_verdict(client, resolved: str, wiki_sha: str) -> str:
+    try:
+        head = await client.github_head(resolved)
+    except Exception as exc:
+        return f"{format_stale({'wiki_sha': wiki_sha})} ({exc})"
+    return format_stale(
+        {
+            "wiki_sha": wiki_sha,
+            "github_sha": head.get("sha") or "",
+            "github_when": head.get("when") or "",
+        }
+    )
 
 
 async def deepwiki_list(search: str) -> str:
@@ -269,7 +316,8 @@ async def deepwiki_get(
 
     Returns:
         Markdown answer, the Mermaid diagram when requested and available, or
-        the formatted text answer otherwise.
+        the formatted text answer otherwise. A search id from a
+        ``deepwiki_ask`` answer's ``deepwiki.com/search/<id>`` link works here.
     """
     require_nonempty(query_id, "query_id")
     client = DevinClient(**runtime.devin_kwargs())

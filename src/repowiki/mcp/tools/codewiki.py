@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import os
+
 from mcp.server.fastmcp import FastMCP
 
 from repowiki.services.codewiki.client import CodeWikiClient
@@ -18,12 +21,47 @@ from repowiki.shared.repo import normalize_repo
 from ..common import require_question
 from ..runtime import runtime
 
+DEFAULT_CODEWIKI_TIMEOUT = 45.0
+
+
+def _code_wiki_timeout() -> float:
+    raw = (os.environ.get("REPOWIKI_MCP_CODEWIKI_TIMEOUT") or "").strip()
+    if raw:
+        try:
+            value = float(raw)
+            if value > 0:
+                return value
+        except ValueError:
+            pass
+    return DEFAULT_CODEWIKI_TIMEOUT
+
+
+async def _bounded(awaitable):
+    timeout = _code_wiki_timeout()
+    try:
+        return await asyncio.wait_for(awaitable, timeout=timeout)
+    except asyncio.TimeoutError as exc:
+        raise TimeoutError(
+            f"CodeWiki request timed out after {timeout:g}s "
+            "(set REPOWIKI_MCP_CODEWIKI_TIMEOUT to change)"
+        ) from exc
+
+
+def _truncate(text: str, max_chars: int | None) -> str:
+    if max_chars is None:
+        return text
+    if max_chars <= 0:
+        raise ValueError("max_chars must be positive")
+    if len(text) <= max_chars:
+        return text
+    return f"{text[:max_chars]}\n\n... [truncated: showing {max_chars} of {len(text)} chars]"
+
 
 async def _read_wiki(resolved: str):
     client = CodeWikiClient(http=runtime.codewiki_http())
     return await runtime.cached(
         ("codewiki", "wiki", resolved),
-        lambda: client.read_wiki(resolved),
+        lambda: _bounded(client.read_wiki(resolved)),
     )
 
 
@@ -42,13 +80,17 @@ async def codewiki_structure(repo: str) -> str:
     return render_structure(wiki)
 
 
-async def codewiki_contents(repo: str, page: str | None = None) -> str:
+async def codewiki_contents(
+    repo: str, page: str | None = None, max_chars: int | None = None
+) -> str:
     """Return the full CodeWiki wiki contents for a repository, optionally one page.
 
     Args:
         repo: Repository reference, e.g. ``owner/repo`` or a GitHub URL.
         page: Optional exact page title (from ``codewiki_structure``). When
             omitted or blank, the full wiki is returned.
+        max_chars: Optional cap on returned characters; longer output is
+            truncated with a note. Prefer ``page`` to fetch one page instead.
 
     Returns:
         Markdown wiki contents, or the single requested page.
@@ -59,8 +101,10 @@ async def codewiki_contents(repo: str, page: str | None = None) -> str:
     resolved = normalize_repo(repo)
     wiki = await _read_wiki(resolved)
     if page is not None and page.strip():
-        return render_page(wiki, page)
-    return render_markdown(wiki)
+        text = render_page(wiki, page)
+    else:
+        text = render_markdown(wiki)
+    return _truncate(text, max_chars)
 
 
 async def codewiki_ask(repo: str, question: str) -> str:
@@ -75,7 +119,8 @@ async def codewiki_ask(repo: str, question: str) -> str:
     """
     require_question(question)
     resolved = normalize_repo(repo)
-    return await CodeWikiClient(http=runtime.codewiki_http()).ask(resolved, question)
+    client = CodeWikiClient(http=runtime.codewiki_http())
+    return await _bounded(client.ask(resolved, question))
 
 
 async def codewiki_stat(repo: str, stale: bool = False) -> str:
@@ -94,14 +139,20 @@ async def codewiki_stat(repo: str, stale: bool = False) -> str:
     wiki = await _read_wiki(resolved)
     text = f"- commit: {wiki.commit_sha}" if wiki.commit_sha else "No data."
     if stale:
-        head = await CodeWikiClient(http=runtime.codewiki_http()).github_head(resolved)
-        text += "\n\n" + format_stale(
-            {
-                "wiki_sha": wiki.commit_sha or "",
-                "github_sha": head.get("sha") or "",
-                "github_when": head.get("when") or "",
-            }
-        )
+        try:
+            head = await CodeWikiClient(
+                http=runtime.codewiki_http()
+            ).github_head(resolved)
+        except Exception as exc:
+            text += "\n\n" + f"{format_stale({'wiki_sha': wiki.commit_sha or ''})} ({exc})"
+        else:
+            text += "\n\n" + format_stale(
+                {
+                    "wiki_sha": wiki.commit_sha or "",
+                    "github_sha": head.get("sha") or "",
+                    "github_when": head.get("when") or "",
+                }
+            )
     return text
 
 

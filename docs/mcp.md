@@ -62,6 +62,8 @@ Add to `.vscode/mcp.json`:
 | `DEEPWIKI_TIMEOUT` | Timeout in seconds for the DeepWiki advanced backend | `120` (fast/codemap) / `300` (deep) |
 | `SSL_CERT_FILE` | Custom CA bundle path if TLS verification fails | system trust store |
 | `REPOWIKI_MCP_CACHE_TTL` | Seconds to cache repo metadata/outlines inside the MCP process (`0` disables) | `300` |
+| `REPOWIKI_MCP_CODEWIKI_TIMEOUT` | Per-request timeout in seconds for CodeWiki tool calls | `45` |
+| `GITHUB_TOKEN` / `GH_TOKEN` | Optional token for `stale=true` GitHub HEAD lookups (raises the API rate limit) | unset |
 
 A tool argument (e.g. `lang`, `model`, `timeout`) takes precedence over the
 corresponding environment variable.
@@ -73,8 +75,8 @@ corresponding environment variable.
 | Tool | Purpose | Needs Zread token |
 |------|---------|-------------------|
 | `deepwiki_structure` | DeepWiki page outline for a repository | No |
-| `deepwiki_contents` | Full DeepWiki contents, or a single page by title | No |
-| `deepwiki_ask` | Ask DeepWiki a question (optional `fast`/`deep`/`codemap`, context, extra repos, sources, timeout, `query_id` continuation, reasoning/tool trace, `no_summary`) | No |
+| `deepwiki_contents` | Full DeepWiki contents, or a single page by title (accepts numbered titles from `deepwiki_structure`; optional `max_chars`) | No |
+| `deepwiki_ask` | Ask DeepWiki a question (optional `fast`/`deep`/`codemap`, context, extra repos, sources, timeout, `query_id` continuation, reasoning/tool trace, `no_summary`, `mermaid`, `include_query_id`) | No |
 | `deepwiki_stat` | DeepWiki index metadata (commit, language, stars, topics, ...); `stale=true` compares against GitHub HEAD | No |
 | `deepwiki_list` | Search DeepWiki's indexed public repositories | No |
 | `deepwiki_status` | Check a repository's indexing status on DeepWiki | No |
@@ -82,7 +84,7 @@ corresponding environment variable.
 | `deepwiki_warm` | Pre-warm a repository's documentation cache (changes upstream state) | No |
 | `deepwiki_cp` | Export the whole wiki as Markdown files plus `llms.txt` | No |
 | `codewiki_structure` | Google Code Wiki page outline | No |
-| `codewiki_contents` | Full Code Wiki contents, or a single page by title | No |
+| `codewiki_contents` | Full Code Wiki contents, or a single page by title (optional `max_chars`) | No |
 | `codewiki_ask` | Ask Google Code Wiki a question | No |
 | `codewiki_stat` | Code Wiki index commit metadata; `stale=true` compares against GitHub HEAD | No |
 | `codewiki_cp` | Export the whole wiki as Markdown files plus `llms.txt` | No |
@@ -109,6 +111,9 @@ The MCP server is long-lived, so it reuses work across tool calls:
 - A short TTL cache (default 300 s) for repository metadata, Zread outlines,
   CodeWiki wikis, and DeepWiki index entries. Set `REPOWIKI_MCP_CACHE_TTL=0`
   to disable it, or another number of seconds to tune it.
+- `deepwiki_ask` appends the `query_id` (when known) so the answer can be
+  fetched later with `deepwiki_get` or continued via `query_id`; pass
+  `include_query_id=false` to omit it.
 
 ## Compared with the CLI
 

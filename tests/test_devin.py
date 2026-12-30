@@ -340,7 +340,7 @@ class _MgmtClient:
     async def __aexit__(self, *a):
         return None
 
-    async def get(self, path, params=None):
+    async def get(self, path, params=None, **kwargs):
         self.calls.append(("GET", path, params))
         return _Resp(self._responses.pop(0))
 
