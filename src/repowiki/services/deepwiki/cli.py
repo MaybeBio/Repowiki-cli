@@ -41,6 +41,7 @@ from repowiki.shared.output import (
     split_pages,
     status,
 )
+from repowiki.shared.prompt import build_history_prompt
 from repowiki.shared.repo import normalize_repo
 from repowiki.shared.save import (
     AutoSaveCommand,
@@ -271,6 +272,7 @@ def _append_save(path: str | None, repo: str, question: str, answer: str) -> Non
 
 async def _repl(resolved: str, rich: bool, save_path: str | None) -> None:
     prompt = _repl_prompt()
+    history: list[tuple[str, str]] = []
     async with DeepWikiClient() as client:
         while True:
             try:
@@ -283,12 +285,19 @@ async def _repl(resolved: str, rich: bool, save_path: str | None) -> None:
                 continue
             if q in ("/exit", "/quit", "/q"):
                 break
+            if q == "/new":
+                history.clear()
+                typer.echo("(started a new thread)")
+                continue
             try:
                 with status("Thinking..."):
-                    answer = await client.ask_question(resolved, q)
+                    answer = await client.ask_question(
+                        resolved, build_history_prompt(q, history)
+                    )
             except Exception as exc:
                 _print_error(exc)
                 continue
+            history.append((q, answer.body))
             _append_save(save_path, resolved, q, answer.body)
             typer.echo()
             if rich:

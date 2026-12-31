@@ -790,3 +790,36 @@ def test_send_message_surfaces_model_error_on_last_attempt():
         _send(client)
     assert state["msg_calls"] == 1
     assert state["model_calls"] == 1  # no re-detect when out of attempts
+
+
+def test_open_talk_resumes_existing_thread_without_creating_talk():
+    seen = {"posts": [], "bodies": []}
+
+    def handler(request):
+        url = str(request.url)
+        if "repo/github" in url:
+            return httpx.Response(200, json={"code": 0, "data": {"repo_id": "r1", "wiki_id": "w1"}})
+        if "/api/v1/wiki/" in url and "/page/" not in url:
+            return httpx.Response(200, json=_wiki_json(1))
+        if url.endswith("/api/v1/talk"):
+            seen["posts"].append(url)
+            return httpx.Response(200, json={"code": 0, "data": {"talk_id": "new"}})
+        if "/message" in url:
+            seen["posts"].append(url)
+            seen["bodies"].append(json.loads(request.content))
+            sse = (
+                'event: round_finish\ndata: {"id": "m-next", "text": "continued"}\n\n'
+                'event: finish\ndata: {}\n\n'
+            )
+            return httpx.Response(200, content=sse.encode(), headers={"content-type": "text/event-stream"})
+        return httpx.Response(404)
+
+    client = ZreadClient(transport=httpx.MockTransport(handler), token="tok")
+    talk = run_async(client.open_talk("o/r", talk_id="t9", parent_message_id="m8"))
+    assert talk.talk_id == "t9"
+    assert talk.parent_message_id == "m8"
+    assert run_async(talk.ask("follow?")) == "continued"
+    assert not any(u.endswith("/api/v1/talk") for u in seen["posts"])
+    assert seen["posts"][-1].endswith("/api/v1/talk/t9/message")
+    assert seen["bodies"][-1]["parent_message_id"] == "m8"
+    assert talk.parent_message_id == "m-next"

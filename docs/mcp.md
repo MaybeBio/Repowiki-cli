@@ -61,6 +61,7 @@ Add to `.vscode/mcp.json`:
 | `DEEPWIKI_API_URL` | URL of the DeepWiki reverse (Devin) API | `api.devin.ai` |
 | `DEEPWIKI_TIMEOUT` | Timeout in seconds for the DeepWiki advanced backend | `120` (fast/codemap) / `300` (deep) |
 | `SSL_CERT_FILE` | Custom CA bundle path if TLS verification fails | system trust store |
+| `HTTPS_PROXY` / `HTTP_PROXY` | Optional proxy for all upstream requests (HTTP and WebSocket; `NO_PROXY` honored by httpx) | unset |
 | `REPOWIKI_MCP_CACHE_TTL` | Seconds to cache repo metadata/outlines inside the MCP process (`0` disables) | `300` |
 | `REPOWIKI_MCP_CODEWIKI_TIMEOUT` | Per-request timeout in seconds for CodeWiki tool calls | `45` |
 | `GITHUB_TOKEN` / `GH_TOKEN` | Optional token for `stale=true` GitHub HEAD lookups (raises the API rate limit) | unset |
@@ -89,8 +90,8 @@ corresponding environment variable.
 | `codewiki_stat` | Code Wiki index commit metadata; `stale=true` compares against GitHub HEAD | No |
 | `codewiki_cp` | Export the whole wiki as Markdown files plus `llms.txt` | No |
 | `zread_structure` | Zread page outline (order, title, slug) | No |
-| `zread_contents` | Read a Zread wiki page by slug, or a repository file by path/line range | No |
-| `zread_ask` | Ask Zread a question | **Yes** |
+| `zread_contents` | Read a Zread wiki page by slug, or a repository file by path/line range (optional `max_chars`) | No |
+| `zread_ask` | Ask Zread a question; pass back its `talk_id`/`parent_message_id` to continue a thread | **Yes** |
 | `zread_search` | Search a Zread wiki for a query | No |
 | `zread_stat` | Zread repository metadata; `stale=true` compares against GitHub HEAD | No |
 | `zread_find` | Search Zread for repositories (optional `limit`) | No |
@@ -114,6 +115,9 @@ The MCP server is long-lived, so it reuses work across tool calls:
 - `deepwiki_ask` appends the `query_id` (when known) so the answer can be
   fetched later with `deepwiki_get` or continued via `query_id`; pass
   `include_query_id=false` to omit it.
+- `zread_ask` appends `talk_id` and `parent_message_id` (unless
+  `include_thread=false`); pass both back to `zread_ask` for a follow-up in the
+  same talk. Omitting `talk_id` starts a new thread.
 
 ## Compared with the CLI
 

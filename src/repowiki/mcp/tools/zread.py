@@ -21,6 +21,16 @@ from ..runtime import runtime
 _FRONTMATTER_RE = re.compile(r"^\s*---\s*(?:\n.*?\n---\s*|\b.*?---\s*)", re.S)
 
 
+def _truncate(text: str, max_chars: int | None) -> str:
+    if max_chars is None:
+        return text
+    if max_chars <= 0:
+        raise ValueError("max_chars must be positive")
+    if len(text) <= max_chars:
+        return text
+    return f"{text[:max_chars]}\n\n... [truncated: showing {max_chars} of {len(text)} chars]"
+
+
 def _format_last_commit(value: object) -> str:
     if not isinstance(value, dict):
         return str(value)
@@ -61,6 +71,7 @@ async def zread_contents(
     start: int | None = None,
     end: int | None = None,
     lang: str | None = None,
+    max_chars: int | None = None,
 ) -> str:
     """Return the contents of a Zread wiki page or a repository file.
 
@@ -75,6 +86,8 @@ async def zread_contents(
         start: Optional first line number (1-based) for ``file`` reads.
         end: Optional last line number (inclusive) for ``file`` reads.
         lang: Optional wiki language (``zh`` or ``en``).
+        max_chars: Optional cap on returned characters; longer output is
+            truncated with a note.
 
     Returns:
         Markdown page contents, or the requested file contents.
@@ -94,8 +107,10 @@ async def zread_contents(
         repo_id = str(info.get("repo_id") or "")
         if not repo_id:
             raise ZreadNotFoundError(f"no repo_id for {resolved}")
-        return await client.read_file(repo_id, file, start, end)
-    return await client.page(resolved, slug)
+        text = await client.read_file(repo_id, file, start, end)
+    else:
+        text = await client.page(resolved, slug)
+    return _truncate(text, max_chars)
 
 
 async def zread_ask(
@@ -103,21 +118,33 @@ async def zread_ask(
     question: str,
     model: str | None = None,
     lang: str | None = None,
+    talk_id: str | None = None,
+    parent_message_id: str | None = None,
+    include_thread: bool = True,
 ) -> str:
-    """Ask Zread a question about a repository.
+    """Ask Zread a question about a repository, optionally continuing a thread.
 
-    Requires a Zread token (``ZREAD_TOKEN`` or ``~/.zread_token``).
+    Requires a Zread token (``ZREAD_TOKEN`` or ``~/.zread_token``). When
+    ``include_thread`` is true (default), the answer ends with a
+    ``talk_id`` / ``parent_message_id`` block; pass both back to ask a
+    follow-up in the same conversation. Omitting ``talk_id`` starts a new talk.
 
     Args:
         repo: Repository reference, e.g. ``owner/repo`` or a GitHub URL.
         question: Non-empty natural-language question about the repository.
         model: Optional model name; defaults to ``ZREAD_MODEL`` or auto-detected.
         lang: Optional wiki language (``zh`` or ``en``).
+        talk_id: Optional talk id from a previous ``zread_ask`` answer.
+        parent_message_id: Optional assistant message id from the previous
+            answer (required to continue a thread).
+        include_thread: Append the thread ids to the answer (default True).
 
     Returns:
-        The answer text.
+        The answer text, optionally ending with thread ids.
     """
     require_question(question)
+    if parent_message_id and not talk_id:
+        raise ValueError("parent_message_id requires talk_id")
     resolved = normalize_repo(repo)
     lang_value = resolve_lang(lang)
     client = ZreadClient(
@@ -126,7 +153,21 @@ async def zread_ask(
         token=load_token(),
         http=runtime.zread_http(lang_value),
     )
-    return await client.ask(resolved, question)
+    talk = await client.open_talk(
+        resolved,
+        talk_id=talk_id,
+        parent_message_id=parent_message_id or "",
+    )
+    answer = await talk.ask(question)
+    if include_thread:
+        ids = []
+        if talk.talk_id:
+            ids.append(f"talk_id: {talk.talk_id}")
+        if talk.parent_message_id:
+            ids.append(f"parent_message_id: {talk.parent_message_id}")
+        if ids:
+            answer = f"{answer}\n\n---\n" + "\n".join(ids)
+    return answer
 
 
 def _format_search(results: list) -> str:

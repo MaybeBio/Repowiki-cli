@@ -47,6 +47,10 @@ class FakeZreadClient:
         type(self).calls.append(("ask", repo, question))
         return type(self).ask_text
 
+    async def open_talk(self, repo, talk_id=None, parent_message_id=""):
+        type(self).calls.append(("open_talk", repo, talk_id, parent_message_id))
+        return FakeZreadTalk(talk_id or "t1", parent_message_id or "m1")
+
     async def search_wiki(self, repo, query):
         type(self).calls.append(("search_wiki", repo, query))
         return type(self).search_results
@@ -78,6 +82,16 @@ class FakeZreadClient:
     async def eta(self):
         type(self).calls.append(("eta",))
         return {"backlog": 6, "estimate_minutes": 34}
+
+
+class FakeZreadTalk:
+    def __init__(self, talk_id, parent_message_id):
+        self.talk_id = talk_id
+        self.parent_message_id = parent_message_id
+
+    async def ask(self, question):
+        FakeZreadClient.calls.append(("talk_ask", question))
+        return FakeZreadClient.ask_text
 
 
 @pytest.fixture(autouse=True)
@@ -175,13 +189,14 @@ def test_ask_validates_and_passes_model_and_token():
     assert FakeZreadClient.instances == []
 
     out = run_async(zread_ask("o/r", "what?", model="m", lang="en"))
-    assert out == "answer text"
+    assert out.startswith("answer text\n\n---\ntalk_id: t1\nparent_message_id: m1")
     created = FakeZreadClient.instances[-1]
     assert created["lang"] == "en"
     assert created["model"] == "m"
     assert created["token"] == "tok"
     assert created["http"] is not None
-    assert ("ask", "o/r", "what?") in FakeZreadClient.calls
+    assert ("open_talk", "o/r", None, "") in FakeZreadClient.calls
+    assert ("talk_ask", "what?") in FakeZreadClient.calls
 
 
 def test_search_formats_matches_and_empty():
@@ -407,3 +422,40 @@ def test_stat_stale_falls_back_when_github_fails():
     assert "- last_commit:" in out
     assert "Could not fetch GitHub HEAD" in out
     assert "403" in out
+
+
+def test_contents_max_chars_truncates_and_validates():
+    from repowiki.mcp.tools.zread import zread_contents
+
+    FakeZreadClient.page_text = "x" * 100
+    out = run_async(zread_contents("o/r", max_chars=20))
+    assert "truncated: showing 20 of 100 chars" in out
+    with pytest.raises(ValueError, match="max_chars"):
+        run_async(zread_contents("o/r", max_chars=0))
+
+
+def test_ask_continues_thread_and_can_hide_thread_ids():
+    from repowiki.mcp.tools.zread import zread_ask
+
+    out = run_async(
+        zread_ask("o/r", "follow?", talk_id="t9", parent_message_id="m8")
+    )
+    assert ("open_talk", "o/r", "t9", "m8") in FakeZreadClient.calls
+    assert out.endswith("talk_id: t9\nparent_message_id: m8")
+
+    out2 = run_async(
+        zread_ask(
+            "o/r", "follow?", talk_id="t9", parent_message_id="m8",
+            include_thread=False,
+        )
+    )
+    assert out2 == "answer text"
+    assert "talk_id:" not in out2
+
+
+def test_ask_rejects_parent_without_talk_id():
+    from repowiki.mcp.tools.zread import zread_ask
+
+    with pytest.raises(ValueError, match="parent_message_id"):
+        run_async(zread_ask("o/r", "q?", parent_message_id="m1"))
+    assert FakeZreadClient.instances == []

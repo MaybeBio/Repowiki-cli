@@ -226,6 +226,7 @@ DeepWiki 的 `ask` 在逆向后端提供数据时，还会附带 `summary`、`re
 | `DEEPWIKI_API_URL` | DeepWiki 逆向后端端点 | `https://api.devin.ai` |
 | `DEEPWIKI_REPL_RETRIES` | DeepWiki 逆向 REPL 重试次数 | `4` |
 | `DEEPWIKI_TIMEOUT` | DeepWiki 逆向回答超时（秒） | `120`（`--mode deep` 为 `300`） |
+| `HTTPS_PROXY` / `HTTP_PROXY` | 所有上游请求可选的代理（HTTP 与 WebSocket） | 未设置 |
 | `CODEWIKI_CACHE_DIR` | CodeWiki 引导缓存目录 | `$XDG_CACHE_HOME` 或 `~/.cache` |
 | `ZREAD_TOKEN` | Zread `ask` / `submit` 的鉴权 token | — |
 | `ZREAD_LANG` | Zread 默认语言 | `en` |

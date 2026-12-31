@@ -28,6 +28,7 @@ from repowiki.shared.output import (
     render_markdown as render_rich,
     status,
 )
+from repowiki.shared.prompt import build_history_prompt
 from repowiki.shared.repo import normalize_repo
 from repowiki.shared.save import (
     AutoSaveCommand,
@@ -122,6 +123,7 @@ def _append_save(
 async def _repl(resolved: str, rich: bool, save_path: Optional[str]) -> None:
     prompt = _repl_prompt()
     client = CodeWikiClient()
+    history: list[tuple[str, str]] = []
     while True:
         try:
             line = input(prompt)
@@ -133,12 +135,17 @@ async def _repl(resolved: str, rich: bool, save_path: Optional[str]) -> None:
             continue
         if q in ("/exit", "/quit", "/q"):
             break
+        if q == "/new":
+            history.clear()
+            typer.echo("(started a new thread)")
+            continue
         try:
             with status("Thinking..."):
-                answer = await client.ask(resolved, q)
+                answer = await client.ask(resolved, build_history_prompt(q, history))
         except Exception as exc:
             _print_error(exc)
             continue
+        history.append((q, answer))
         _append_save(save_path, resolved, q, answer)
         typer.echo()
         if rich:

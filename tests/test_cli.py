@@ -784,7 +784,8 @@ def test_ask_save_repl_appends(monkeypatch, tmp_path):
     text = out.read_text()
     assert text.count("**Q:**") == 2
     assert "answer to What is Fiber?" in text
-    assert "answer to What are hooks?" in text
+    assert "What are hooks?" in text
+    assert "[Conversation history]" in text
 
 
 def _fake_devin_class(answers):

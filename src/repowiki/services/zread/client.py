@@ -499,24 +499,29 @@ class ZreadClient:
             raise ZreadNotFoundError(f"no wiki_id for {repo}")
         return wiki_id
 
-    async def ask(self, repo: str, question: str, on_chunk=None, on_reasoning=None) -> str:
-        if not self._token:
-            raise ZreadError(
-                "ZREAD_TOKEN is required for ask. Get it from zread.ai after login: "
-                "run JSON.parse(localStorage.getItem('CGX_AUTH_STORAGE')).state.token in "
-                "the DevTools console, then export ZREAD_TOKEN."
-            )
-        talk = await self.start_talk(repo)
+    async def ask(
+        self,
+        repo: str,
+        question: str,
+        on_chunk=None,
+        on_reasoning=None,
+        talk_id: str | None = None,
+        parent_message_id: str = "",
+    ) -> str:
+        talk = await self.open_talk(
+            repo, talk_id=talk_id, parent_message_id=parent_message_id
+        )
         return await talk.ask(question, on_chunk=on_chunk, on_reasoning=on_reasoning)
 
-    async def start_talk(self, repo: str) -> "ZreadTalk":
-        """Resolve a repo and open a new talk thread (``talk_id``)."""
+    def _require_token(self) -> None:
         if not self._token:
             raise ZreadError(
                 "ZREAD_TOKEN is required for ask. Get it from zread.ai after login: "
                 "run JSON.parse(localStorage.getItem('CGX_AUTH_STORAGE')).state.token in "
                 "the DevTools console, then export ZREAD_TOKEN."
             )
+
+    async def _talk_context(self, repo: str) -> tuple[str, str, str]:
         info = await self.repo_info(repo)
         repo_id = str(info.get("repo_id") or "")
         wiki_id = str(info.get("wiki_id") or "")
@@ -525,8 +530,30 @@ class ZreadClient:
         _, pages = await self.outline(repo)
         if not pages:
             raise ZreadNotFoundError(f"{repo} has no wiki pages")
+        return repo_id, wiki_id, pages[0].page_id
+
+    async def open_talk(
+        self,
+        repo: str,
+        talk_id: str | None = None,
+        parent_message_id: str = "",
+    ) -> "ZreadTalk":
+        """Open a new talk (``talk_id`` None) or resume an existing thread."""
+        self._require_token()
+        if talk_id:
+            repo_id, wiki_id, page_id = await self._talk_context(repo)
+            return ZreadTalk(
+                self, repo_id, wiki_id, page_id, talk_id,
+                parent_message_id=parent_message_id,
+            )
+        return await self.start_talk(repo)
+
+    async def start_talk(self, repo: str) -> "ZreadTalk":
+        """Resolve a repo and open a new talk thread (``talk_id``)."""
+        self._require_token()
+        repo_id, wiki_id, page_id = await self._talk_context(repo)
         talk_id = await self._create_talk()
-        return ZreadTalk(self, repo_id, wiki_id, pages[0].page_id, talk_id)
+        return ZreadTalk(self, repo_id, wiki_id, page_id, talk_id)
 
     async def _create_talk(self) -> str:
         resp = await self._request(
@@ -669,14 +696,28 @@ class ZreadTalk:
     """
 
     def __init__(
-        self, client: "ZreadClient", repo_id: str, wiki_id: str, page_id: str, talk_id: str
+        self,
+        client: "ZreadClient",
+        repo_id: str,
+        wiki_id: str,
+        page_id: str,
+        talk_id: str,
+        parent_message_id: str = "",
     ) -> None:
         self._client = client
         self._repo_id = repo_id
         self._wiki_id = wiki_id
         self._page_id = page_id
         self._talk_id = talk_id
-        self._parent_message_id = ""
+        self._parent_message_id = parent_message_id
+
+    @property
+    def talk_id(self) -> str:
+        return self._talk_id
+
+    @property
+    def parent_message_id(self) -> str:
+        return self._parent_message_id
 
     async def ask(self, question: str, on_chunk=None, on_reasoning=None) -> str:
         answer, message_id = await self._client._send_message(

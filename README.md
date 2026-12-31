@@ -236,6 +236,7 @@ fields only. Errors go to stderr as `{"error": ..., "kind": ...}`.
 | `DEEPWIKI_API_URL` | DeepWiki reverse backend endpoint | `https://api.devin.ai` |
 | `DEEPWIKI_REPL_RETRIES` | DeepWiki reverse REPL retry attempts | `4` |
 | `DEEPWIKI_TIMEOUT` | DeepWiki reverse answer timeout in seconds | `120` (`300` for `--mode deep`) |
+| `HTTPS_PROXY` / `HTTP_PROXY` | Optional proxy for all upstream requests (HTTP and WebSocket) | unset |
 | `CODEWIKI_CACHE_DIR` | CodeWiki bootstrap cache directory | `$XDG_CACHE_HOME` or `~/.cache` |
 | `ZREAD_TOKEN` | Zread auth token for `ask` / `submit` | — |
 | `ZREAD_LANG` | Zread default language | `en` |
