@@ -1081,3 +1081,31 @@ def test_cp_default_output_dir(monkeypatch, tmp_path):
     result = runner.invoke(app, ["deepwiki", "cp", "facebook/react"])
     assert result.exit_code == 0
     assert (tmp_path / "facebook_react" / "llms.txt").exists()
+
+
+def test_contents_page_filter_numbered_title(monkeypatch):
+    sample = "# Page: Overview\n\n# Overview\n\nbody\n\n# Page: Other\n\n# Other\n\nother body"
+    monkeypatch.setenv("REPOWIKI_MOCK_TEXT", sample)
+    result = runner.invoke(app, ["deepwiki", "contents", "facebook/react", "--page", "1 Overview"])
+    assert result.exit_code == 0
+    assert "body" in result.output
+    assert "other body" not in result.output
+
+
+def test_stat_stale_degrades_on_github_failure(monkeypatch):
+    class FakeClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def repo_index(self, repo):
+            return {"repo_name": "a/b", "id": "x/y/abc123"}
+
+        async def github_head(self, repo):
+            raise RuntimeError("GitHub API returned HTTP 403")
+
+    monkeypatch.setattr("repowiki.services.deepwiki.cli.DevinClient", FakeClient)
+    result = runner.invoke(app, ["deepwiki", "stat", "a/b", "--stale"])
+    assert result.exit_code == 0
+    assert "abc123" in result.output
+    assert "Could not fetch GitHub HEAD" in result.output
+    assert "403" in result.output

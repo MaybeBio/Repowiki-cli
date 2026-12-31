@@ -23,7 +23,7 @@ from repowiki.shared.async_ import run_async
 from repowiki.services.deepwiki.codemap import codemap_to_mermaid, codemap_to_markdown
 from repowiki.services.deepwiki.devin import DevinClient
 from repowiki.shared.export import export_pages
-from repowiki.shared.github import format_stale
+from repowiki.shared.github import format_stale, fetch_stale, format_stale_verdict
 from repowiki.shared.model import Answer
 from repowiki.shared.output import (
     filter_page,
@@ -822,19 +822,14 @@ def stat(
     resolved = _resolve_repo(repo, json)
     client = DevinClient()
     entry: dict | None = None
-    stale_info: dict | None = None
     try:
         with status("Fetching index info..."):
             entry = run_async(client.repo_index(resolved))
+        stale_info: dict | None = None
         if entry is not None and stale:
             wiki_sha = _short_sha(entry.get("id") or "")
             with status("Checking GitHub HEAD..."):
-                head = run_async(client.github_head(resolved))
-            stale_info = {
-                "wiki_sha": wiki_sha,
-                "github_sha": head.get("sha") or "",
-                "github_when": head.get("when") or "",
-            }
+                stale_info = run_async(fetch_stale(client, resolved, wiki_sha))
     except Exception as exc:
         _handle_exception(exc, json)
     if entry is None:
@@ -847,7 +842,7 @@ def stat(
         return
     text = _format_stat(entry, human)
     if stale_info is not None:
-        text += "\n\n" + format_stale(stale_info)
+        text += "\n\n" + format_stale_verdict(stale_info)
     typer.echo(format_result("DeepWiki", resolved, "stat", text))
 
 

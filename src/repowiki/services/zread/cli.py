@@ -21,7 +21,7 @@ from repowiki.services.zread.client import (
 from repowiki.services.zread.flight import Page
 from repowiki.shared.async_ import run_async
 from repowiki.shared.export import export_pages_named, fetch_pages
-from repowiki.shared.github import format_stale
+from repowiki.shared.github import fetch_stale, format_stale_verdict
 from repowiki.shared.model import Answer
 from repowiki.shared.output import (
     format_answer,
@@ -358,6 +358,7 @@ def _format_search(results: list) -> str:
             else:
                 text = m
             text = re.sub(r"<[^>]+>", "", str(text))
+            text = re.sub(r"^\s*---\s*(?:\n.*?\n---\s*|\b.*?---\s*)", "", text, flags=re.S)
             text = re.sub(r"\s+", " ", text).strip()
             if text:
                 lines.append(f"- {text}")
@@ -600,12 +601,7 @@ def stat(
             last_commit = data.get("last_commit") if isinstance(data, dict) else None
             zread_sha = (last_commit or {}).get("hash") if isinstance(last_commit, dict) else None
             with status("Checking GitHub HEAD..."):
-                head = run_async(client.github_head(resolved))
-            stale_info = {
-                "wiki_sha": zread_sha or "",
-                "github_sha": head.get("sha") or "",
-                "github_when": head.get("when") or "",
-            }
+                stale_info = run_async(fetch_stale(client, resolved, zread_sha or ""))
     except Exception as exc:
         _handle_exception(exc, json)
     if json:
@@ -616,7 +612,7 @@ def stat(
     else:
         text = _format_stat(data, human)
         if stale_info is not None:
-            text += "\n\n" + format_stale(stale_info)
+            text += "\n\n" + format_stale_verdict(stale_info)
         typer.echo(format_result("Zread", resolved, "stat", text))
 
 

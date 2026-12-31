@@ -518,3 +518,45 @@ def test_ask_save_bare_auto_names(monkeypatch, tmp_path):
     files = list(tmp_path.glob("repowiki-owner-example_*.md"))
     assert len(files) == 1
     assert "the answer" in files[0].read_text()
+
+
+def test_search_strips_frontmatter(monkeypatch):
+    class FakeClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def search_wiki(self, repo, query):
+            return [
+                {
+                    "title": "Doc",
+                    "slug": "doc",
+                    "matches": [
+                        {"highlight": "---\nslug: doc\nblog_type: normal\n---\n\nReal snippet"}
+                    ],
+                }
+            ]
+
+    monkeypatch.setattr("repowiki.services.zread.cli.ZreadClient", FakeClient)
+    result = runner.invoke(zread_app, ["search", "o/r", "real"])
+    assert result.exit_code == 0
+    assert "Real snippet" in result.output
+    assert "blog_type" not in result.output
+
+
+def test_stat_stale_degrades_on_github_failure(monkeypatch):
+    class FakeClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def repo_info(self, repo):
+            return {"last_commit": {"hash": "abc123"}}
+
+        async def github_head(self, repo):
+            raise RuntimeError("GitHub API returned HTTP 403")
+
+    monkeypatch.setattr("repowiki.services.zread.cli.ZreadClient", FakeClient)
+    result = runner.invoke(zread_app, ["stat", "o/r", "--stale"])
+    assert result.exit_code == 0
+    assert "abc123" in result.output
+    assert "Could not fetch GitHub HEAD" in result.output
+    assert "403" in result.output

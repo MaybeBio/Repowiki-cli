@@ -68,18 +68,32 @@ def split_pages(text: str) -> list[tuple[str, str]]:
     return pages
 
 
+_TITLE_NUMBER_RE = re.compile(r"^\s*(?:-\s*)?\d+(?:\.\d+)*\.?\s+")
+
+
+def _strip_title_number(title: str) -> str:
+    return _TITLE_NUMBER_RE.sub("", title, count=1).strip()
+
+
 def filter_page(text: str, title: str) -> str:
     """Return the content of the page whose title matches (case-insensitive exact).
 
-    Raises ValueError if no page matches.
+    Section-number prefixes such as ``1.2 `` (as shown by ``deepwiki
+    structure``) are ignored when matching. Raises ValueError if no page matches.
     """
     matches = list(_PAGE_DELIMITER.finditer(text))
     target = title.strip().lower()
+    target_stripped = _strip_title_number(title).lower()
     available = []
     for i, m in enumerate(matches):
         page_title = m.group(1).strip()
         available.append(page_title)
-        if page_title.lower() == target:
+        page_lower = page_title.lower()
+        if (
+            page_lower == target
+            or page_lower == target_stripped
+            or _strip_title_number(page_title).lower() == target_stripped
+        ):
             end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
             return text[m.end() : end].strip()
     listing = "\n".join(f"  - {t}" for t in available) or "  - (none)"

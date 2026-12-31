@@ -187,3 +187,10 @@ def test_format_command_json():
     import json as _json
     data = _json.loads(format_command_json("list", search="react", indices=[]))
     assert data == {"command": "list", "search": "react", "indices": []}
+
+
+def test_filter_page_accepts_numbered_title():
+    result = filter_page(SAMPLE, "1 Overview")
+    assert "overview body" in result
+    result = filter_page(SAMPLE, "2.1 Getting Started")
+    assert "start body" in result

@@ -67,3 +67,32 @@ def format_stale(info: dict) -> str:
         return f"最新 (up-to-date): {wiki_sha}"
     suffix = f" ({when})" if when else ""
     return f"过期 (stale): wiki {wiki_sha[:7]} != github {github_sha[:7]}{suffix}"
+
+
+async def fetch_stale(client, repo: str, wiki_sha: str) -> dict:
+    """Return a stale-info dict for ``wiki_sha`` vs GitHub HEAD.
+
+    On API errors (e.g. GitHub 403 rate limit) the dict has empty ``github_sha``
+    plus an ``error`` field so callers can still show metadata.
+    """
+    try:
+        head = await client.github_head(repo)
+    except Exception as exc:
+        return {
+            "wiki_sha": wiki_sha,
+            "github_sha": "",
+            "github_when": "",
+            "error": str(exc),
+        }
+    return {
+        "wiki_sha": wiki_sha,
+        "github_sha": head.get("sha") or "",
+        "github_when": head.get("when") or "",
+    }
+
+
+def format_stale_verdict(info: dict) -> str:
+    """Render ``format_stale(info)``, appending any error note."""
+    text = format_stale(info)
+    error = info.get("error")
+    return f"{text} ({error})" if error else text

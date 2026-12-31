@@ -223,3 +223,20 @@ def test_ask_save_bare_auto_names(monkeypatch, tmp_path):
     files = list(tmp_path.glob("repowiki-owner-example_*.md"))
     assert len(files) == 1
     assert "the answer" in files[0].read_text()
+
+
+def test_stat_stale_degrades_on_github_failure(monkeypatch):
+    wiki = _fixture_wiki()
+
+    class FakeClient:
+        async def read_wiki(self, repo):
+            return wiki
+
+        async def github_head(self, repo):
+            raise RuntimeError("GitHub API returned HTTP 403")
+
+    monkeypatch.setattr("repowiki.services.codewiki.cli.CodeWikiClient", FakeClient)
+    result = runner.invoke(codewiki_app, ["stat", "owner/example", "--stale"])
+    assert result.exit_code == 0
+    assert "Could not fetch GitHub HEAD" in result.output
+    assert "403" in result.output

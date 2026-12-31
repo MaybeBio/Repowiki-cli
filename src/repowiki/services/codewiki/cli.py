@@ -16,7 +16,7 @@ from repowiki.services.codewiki.client import (
 from repowiki.services.codewiki.wiki import render_markdown, render_page, render_section, render_structure
 from repowiki.shared.async_ import run_async
 from repowiki.shared.export import export_pages
-from repowiki.shared.github import format_stale
+from repowiki.shared.github import fetch_stale, format_stale_verdict
 from repowiki.shared.model import Answer
 from repowiki.shared.output import (
     filter_page,
@@ -267,14 +267,10 @@ def stat(
         with status("Fetching wiki..."):
             wiki = run_async(client.read_wiki(resolved))
         wiki_sha = wiki.commit_sha
+        stale_info: dict | None = None
         if stale:
             with status("Checking GitHub HEAD..."):
-                head = run_async(client.github_head(resolved))
-            stale_info = {
-                "wiki_sha": wiki_sha,
-                "github_sha": head.get("sha") or "",
-                "github_when": head.get("when") or "",
-            }
+                stale_info = run_async(fetch_stale(client, resolved, wiki_sha))
     except Exception as exc:
         _handle_exception(exc, json)
     if json:
@@ -285,7 +281,7 @@ def stat(
         return
     text = f"- commit: {wiki_sha}" if wiki_sha else "No data."
     if stale_info is not None:
-        text += "\n\n" + format_stale(stale_info)
+        text += "\n\n" + format_stale_verdict(stale_info)
     typer.echo(format_result("CodeWiki", resolved, "stat", text))
 
 
