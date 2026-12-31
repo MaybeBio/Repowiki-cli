@@ -388,7 +388,16 @@ async def zread_refresh(repo: str) -> str:
         A confirmation line ``Refreshed <repo>.``.
     """
     resolved = normalize_repo(repo)
-    client = ZreadClient(lang=resolve_lang(None))
+    token = load_token()
+    if not token:
+        raise ValueError(
+            "ZREAD_TOKEN is not set; set it (or create ~/.zread_token) to "
+            "refresh a repository"
+        )
+    lang_value = resolve_lang(None)
+    client = ZreadClient(
+        lang=lang_value, token=token, http=runtime.zread_http(lang_value)
+    )
     await client.refresh(resolved)
     return f"Refreshed {resolved}."
 

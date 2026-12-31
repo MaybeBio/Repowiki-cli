@@ -397,13 +397,19 @@ class ZreadClient:
         return _unwrap(resp) or []
 
     async def refresh(self, repo: str) -> dict:
+        if not self._token:
+            raise ZreadError(
+                "ZREAD_TOKEN is required for refresh. Get it from zread.ai after login: "
+                "run JSON.parse(localStorage.getItem('CGX_AUTH_STORAGE')).state.token in "
+                "the DevTools console, then export ZREAD_TOKEN."
+            )
         info = await self.repo_info(repo)
         repo_id = str(info.get("repo_id") or "")
         if not repo_id:
             raise ZreadNotFoundError(f"no repo_id for {repo}")
         await self._request(
             "POST", f"{BASE}/api/v1/repo/{repo_id}/refresh", timeout=30.0,
-            headers=self._headers(),
+            headers=self._headers({"Authorization": f"Bearer {self._token}"}),
         )
         return {"repo_id": repo_id, "ok": True}
 

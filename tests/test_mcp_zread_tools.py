@@ -341,12 +341,17 @@ def test_cp_writes_slug_files(tmp_path):
         run_async(zread_cp("o/r", str(tmp_path), concurrency=0))
 
 
-def test_refresh_returns_line():
-    from repowiki.mcp.tools.zread import zread_refresh
+def test_refresh_returns_line_and_requires_token(monkeypatch):
+    from repowiki.mcp.tools import zread as mod
 
-    out = run_async(zread_refresh("https://github.com/o/r"))
+    out = run_async(mod.zread_refresh("https://github.com/o/r"))
     assert ("refresh", "o/r") in FakeZreadClient.calls
     assert out == "Refreshed o/r."
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mod, "load_token", lambda *a, **k: None)
+        with pytest.raises(ValueError, match="ZREAD_TOKEN"):
+            run_async(mod.zread_refresh("o/r"))
 
 
 def test_submit_requires_token_and_reports_queue(monkeypatch):

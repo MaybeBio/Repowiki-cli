@@ -184,21 +184,29 @@ def test_refresh_hits_endpoint():
             return httpx.Response(200, json={"code": 0, "data": {"repo_id": "r1", "wiki_id": "w1"}})
         seen["url"] = url
         seen["method"] = request.method
+        seen["auth"] = request.headers.get("Authorization")
         return httpx.Response(200, json={"code": 0, "data": {}})
 
-    client = ZreadClient(transport=httpx.MockTransport(handler))
+    client = ZreadClient(transport=httpx.MockTransport(handler), token="tok")
     data = run_async(client.refresh("o/r"))
     assert data == {"repo_id": "r1", "ok": True}
     assert "api/v1/repo/r1/refresh" in seen["url"]
     assert seen["method"] == "POST"
+    assert seen["auth"] == "Bearer tok"
 
 
 def test_refresh_requires_repo_id():
     def handler(request):
         return httpx.Response(200, json={"code": 0, "data": {}})
 
-    client = ZreadClient(transport=httpx.MockTransport(handler))
+    client = ZreadClient(transport=httpx.MockTransport(handler), token="tok")
     with pytest.raises(ZreadNotFoundError, match="repo_id"):
+        run_async(client.refresh("o/r"))
+
+
+def test_refresh_requires_token():
+    client = ZreadClient(transport=httpx.MockTransport(lambda r: httpx.Response(200)))
+    with pytest.raises(ZreadError, match="ZREAD_TOKEN"):
         run_async(client.refresh("o/r"))
 
 
